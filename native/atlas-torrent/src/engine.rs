@@ -138,6 +138,11 @@ impl Engine {
         self.http_addr
     }
 
+    /// Where the torrents' files are kept, a folder for each.
+    pub fn cache_dir(&self) -> &std::path::Path {
+        &self.cache_dir
+    }
+
     pub fn listen_addr(&self) -> Option<SocketAddr> {
         self.session.listen_addr()
     }
@@ -263,9 +268,18 @@ impl Engine {
         })
     }
 
+    /// Takes a torrent out of the session. Its files (a folder of its own in the cache) are
+    /// moved aside at once and deleted on a thread of their own: deleting a large file written
+    /// piece by piece, out of order, can take seconds, and the caller shouldn't wait for it.
     pub fn remove(&self, id: usize, delete_files: bool) -> anyhow::Result<()> {
-        self.rt()
-            .block_on(self.session.delete(TorrentIdOrHash::Id(id), delete_files))
+        let folder = self.handle(id).ok().map(|h| h.output_folder().to_path_buf());
+        self.rt().block_on(self.session.delete(TorrentIdOrHash::Id(id), false))?;
+        if delete_files {
+            if let Some(folder) = folder.filter(|f| f.starts_with(&self.cache_dir) && *f != self.cache_dir) {
+                delete_in_background(folder);
+            }
+        }
+        Ok(())
     }
 
     fn rt(&self) -> &Runtime {
@@ -293,14 +307,53 @@ fn files_of(handle: &ManagedTorrentHandle) -> anyhow::Result<Vec<FileEntry>> {
     })
 }
 
+/// A torrent's folder, renamed out of the way (so the same torrent added again starts afresh)
+/// and deleted on a thread of its own. Where it can't be renamed, it's deleted where it is.
+pub(crate) fn delete_in_background(folder: PathBuf) -> std::thread::JoinHandle<()> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let aside = folder.with_file_name(format!(".deleting-{name}-{nanos}"));
+    let target = if std::fs::rename(&folder, &aside).is_ok() { aside } else { folder };
+    std::thread::Builder::new()
+        .name("atlas-torrent-delete".into())
+        .spawn(move || {
+            let _ = std::fs::remove_dir_all(&target);
+        })
+        .expect("a thread to delete with")
+}
+
 impl Drop for Engine {
     fn drop(&mut self) {
         if let Some(rt) = self.rt.take() {
             let session = self.session.clone();
+            // Session::stop pauses every torrent and cancels its tasks straight away, then sleeps
+            // a whole second "hoping it's enough": the runtime's shutdown below waits for them anyway.
             rt.block_on(async {
-                let _ = tokio::time::timeout(Duration::from_secs(3), session.stop()).await;
+                let _ = tokio::time::timeout(Duration::from_millis(200), session.stop()).await;
             });
             rt.shutdown_timeout(Duration::from_secs(2));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_torrent_folder_is_deleted_without_waiting() {
+        let cache = tempfile::tempdir().unwrap();
+        let folder = cache.path().join("0123456789abcdef");
+        std::fs::create_dir_all(folder.join("Film")).unwrap();
+        // 8 GB, sparse: what a half-streamed film leaves.
+        std::fs::File::create(folder.join("Film/film.mkv")).unwrap().set_len(8 << 30).unwrap();
+        let started = std::time::Instant::now();
+        let deleting = delete_in_background(folder.clone());
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(!folder.exists(), "moved aside at once");
+        deleting.join().unwrap();
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0);
     }
 }

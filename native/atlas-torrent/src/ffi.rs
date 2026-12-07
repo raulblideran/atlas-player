@@ -103,8 +103,10 @@ pub extern "C" fn nt_remove(id: usize, delete_files: bool) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn nt_shutdown() -> *mut c_char {
     respond(|| {
-        // Dropping the last reference stops the session and its runtime.
-        drop(ENGINE.lock().map_err(|_| anyhow::anyhow!("engine lock poisoned"))?.take());
+        // Taken out under the lock, dropped outside it: dropping the last reference stops the
+        // session and its runtime, which takes a moment, and no other call should wait on that.
+        let engine = ENGINE.lock().map_err(|_| anyhow::anyhow!("engine lock poisoned"))?.take();
+        drop(engine);
         Ok(())
     })
 }

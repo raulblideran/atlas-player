@@ -18,11 +18,10 @@ internal static class Program
         // One window: if a copy runs (or is starting this very moment), the files go to its window,
         // which comes forward, and this copy goes. Claimed before the window loads, so copies
         // started together (one per file, from Explorer) can't each open their own.
-        SingleInstance? listener = null;
         if (SingleInstance.Address() is { } address)
         {
-            listener = SingleInstance.Claim(address, LaunchArgs.Normalize(args), HandOvers.Receive, out var alone);
-            if (listener is null && !alone) return 0;
+            _listener = SingleInstance.Claim(address, LaunchArgs.Normalize(args), HandOvers.Receive, out var alone);
+            if (_listener is null && !alone) return 0;
         }
         try
         {
@@ -36,9 +35,18 @@ internal static class Program
         }
         finally
         {
-            listener?.Dispose();
+            LetGo();
         }
     }
+
+    private static SingleInstance? _listener;
+
+    /// <summary>
+    /// Stops taking files from copies started later: called as the window closes, so a file
+    /// opened while this copy is still shutting down opens a window of its own rather than
+    /// being handed to one that's going.
+    /// </summary>
+    public static void LetGo() => Interlocked.Exchange(ref _listener, null)?.Dispose();
 
     /// <summary>Matches the desktop file, so the taskbar groups the window under the right icon.</summary>
     public const string AppId = "io.github.raulblideran.AtlasPlayer";

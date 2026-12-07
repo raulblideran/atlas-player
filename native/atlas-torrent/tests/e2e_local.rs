@@ -150,8 +150,26 @@ fn magnet_resolves_selects_largest_video_and_streams_with_ranges() {
     let again = engine.add(&seeder.magnet, Duration::from_secs(10)).unwrap();
     assert_eq!(again.id, info.id);
 
+    let folder = cache_dir_of(&engine, &info.info_hash);
+    assert!(folder.exists());
+    let started = std::time::Instant::now();
     engine.remove(info.id, true).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1), "remove waited {:?}", started.elapsed());
     assert!(engine.stats(info.id).is_err());
+    // Its folder is moved aside at once and deleted in the background.
+    assert!(!folder.exists());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::fs::read_dir(folder.parent().unwrap()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".deleting-")) {
+        assert!(std::time::Instant::now() < deadline, "the torrent's files were never deleted");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Added again straight after: it starts afresh.
+    let back = engine.add(&seeder.magnet, Duration::from_secs(10)).unwrap();
+    assert!(back.stream_url.is_some());
+}
+
+fn cache_dir_of(engine: &Engine, info_hash: &str) -> PathBuf {
+    engine.cache_dir().join(info_hash)
 }
 
 #[test]

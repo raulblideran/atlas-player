@@ -759,8 +759,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await OnEngineAsync(() =>
         {
             if (_torrents.IsStarted) return 0;
-            // Leftovers from a crash or a killed process would otherwise pile up.
-            ClearTorrentCache();
+            // Leftovers from a crash or a killed process would otherwise pile up (deleted in the background).
+            _ = ClearTorrentCache();
             _torrents.Start(config);
             return 0;
         });
@@ -914,21 +914,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasTorrentFiles));
     }
 
-    /// <summary>Polled by the view about once a second while a torrent is active.</summary>
-    public void RefreshTorrentStats()
+    private Task? _statsCall;
+
+    /// <summary>
+    /// Polled by the view about once a second while a torrent is active. The engine is asked off
+    /// the window's thread: it can take a moment to answer while it opens a large torrent's files
+    /// or switches file, and the window mustn't wait for it. A poll still under way skips the next.
+    /// </summary>
+    public Task RefreshTorrentStats()
     {
-        if (_torrent is null) return;
-        try
+        if (_torrent is not { } torrent || _statsCall is { IsCompleted: false }) return _statsCall ?? Task.CompletedTask;
+        return _statsCall = Fetch();
+
+        async Task Fetch()
         {
-            var s = _torrents.GetStats(_torrent.Id);
-            var file = SelectedTorrentFile is { } f && f.Index < s.FileProgress.Count ? s.FileProgress[f.Index] : s.ProgressBytes;
-            var len = _torrent.Files.FirstOrDefault(x => x.Index == SelectedTorrentFile?.Index)?.Length ?? s.TotalBytes;
-            var pct = len > 0 ? 100.0 * file / len : 0;
-            TorrentStatus = s.Error is { } err
-                ? $"Torrent error: {err}"
-                : DescribeTorrent(s.DownloadMiBps, s.PeersLive, IsIdle ? null : _health.Latest?.CachedSeconds, pct);
+            TorrentStats s;
+            try { s = await Task.Run(() => _torrents.GetStats(torrent.Id)).ConfigureAwait(false); }
+            catch (TorrentException) { return; }
+            var done = new TaskCompletionSource();
+            _ui.Post(() =>
+            {
+                // Closed or another one opened meanwhile: this answer is out of date.
+                if (ReferenceEquals(_torrent, torrent)) ShowTorrentStats(torrent, s);
+                done.SetResult();
+            });
+            await done.Task.ConfigureAwait(false);
         }
-        catch (TorrentException) { }
+    }
+
+    private void ShowTorrentStats(TorrentInfo torrent, TorrentStats s)
+    {
+        var file = SelectedTorrentFile is { } f && f.Index < s.FileProgress.Count ? s.FileProgress[f.Index] : s.ProgressBytes;
+        var len = torrent.Files.FirstOrDefault(x => x.Index == SelectedTorrentFile?.Index)?.Length ?? s.TotalBytes;
+        var pct = len > 0 ? 100.0 * file / len : 0;
+        TorrentStatus = s.Error is { } err
+            ? $"Torrent error: {err}"
+            : DescribeTorrent(s.DownloadMiBps, s.PeersLive, IsIdle ? null : _health.Latest?.CachedSeconds, pct);
     }
 
     /// <summary>
@@ -1760,26 +1781,64 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ripCts?.Cancel();
         try { _ripTask?.Wait(TimeSpan.FromSeconds(10)); }
         catch (AggregateException) { }
-        _mpvPlayer?.Dispose();
+        // A torrent playing as the app closes goes as one closed in it does (its files moved aside
+        // and deleted in the background), rather than deleted here, on the window's thread.
+        CloseTorrent();
         _discPlayer?.Dispose();
+        var mpv = _mpvPlayer;
         _player = null;
-        _engineGate.Wait(TimeSpan.FromSeconds(5)); // a removal under way finishes first
-        _torrents.Dispose();
-        ClearTorrentCache();
+        // mpv and the torrent engine stop off the window's thread, with a limit: an engine still
+        // busy, or a disk still deleting a large film, never holds the app open (the next start
+        // clears what's left).
+        var shutdown = Task.Run(() =>
+        {
+            mpv?.Dispose();
+            if (_engineGate.Wait(TimeSpan.FromSeconds(3))) _torrents.Dispose();
+            ClearTorrentCache().Wait(TimeSpan.FromSeconds(3));
+        });
+        try { shutdown.Wait(ShutdownLimit); }
+        catch (AggregateException) { }
     }
 
-    internal void ClearTorrentCache()
+    /// <summary>How long closing waits for mpv and the torrent engine to stop, at most.</summary>
+    internal static readonly TimeSpan ShutdownLimit = TimeSpan.FromSeconds(8);
+
+    /// <summary>
+    /// Empties the torrent cache: each entry is renamed aside at once (so a torrent started
+    /// straight after starts afresh) and deleted in the background; the task ends when it's gone.
+    /// </summary>
+    internal Task ClearTorrentCache()
     {
-        if (!Directory.Exists(_paths.TorrentCache)) return;
+        if (!Directory.Exists(_paths.TorrentCache)) return Task.CompletedTask;
+        var aside = new List<FileSystemInfo>();
         foreach (var entry in new DirectoryInfo(_paths.TorrentCache).EnumerateFileSystemInfos())
         {
+            if (entry.Name.StartsWith(".deleting-", StringComparison.Ordinal))
+            {
+                aside.Add(entry);
+                continue;
+            }
+            var target = Path.Combine(_paths.TorrentCache, $".deleting-{entry.Name}-{Guid.NewGuid():N}");
             try
             {
-                if (entry is DirectoryInfo d) d.Delete(recursive: true);
-                else entry.Delete();
+                if (entry is DirectoryInfo d) d.MoveTo(target);
+                else ((FileInfo)entry).MoveTo(target);
+                aside.Add(entry is DirectoryInfo ? new DirectoryInfo(target) : new FileInfo(target));
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { aside.Add(entry); }
         }
+        return aside.Count == 0 ? Task.CompletedTask : Task.Run(() =>
+        {
+            foreach (var entry in aside)
+            {
+                try
+                {
+                    if (entry is DirectoryInfo d) d.Delete(recursive: true);
+                    else entry.Delete();
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        });
     }
 }

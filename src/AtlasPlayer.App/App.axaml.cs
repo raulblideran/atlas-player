@@ -58,7 +58,11 @@ public partial class App : Application
             var window = new MainWindow { DataContext = vm };
             ScreenWorkAreas.Watch(window); // popups and dialogs fitted to each monitor (several monitors on X11)
             vm.Dialogs = new DialogService(window, () => vm);
-            window.Closed += (_, _) => vm.Dispose();
+            window.Closed += (_, _) =>
+            {
+                Program.LetGo();
+                vm.Dispose();
+            };
             desktop.MainWindow = window;
 
             // One window: files opened while it runs join its queue (Program listens for them).

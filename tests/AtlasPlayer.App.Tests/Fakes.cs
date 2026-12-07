@@ -202,9 +202,27 @@ public sealed class FakeTorrents : ITorrentService
         return $"http://127.0.0.1:9/stream/{torrentId}/{fileIndex}";
     }
 
-    public TorrentStats GetStats(int torrentId) => Stats;
-    public void Remove(int torrentId, bool deleteFiles) => Calls.Add($"Remove {torrentId} {deleteFiles}");
-    public void Dispose() { Calls.Add("Dispose"); IsStarted = false; }
+    /// <summary>Holds GetStats, Remove or Dispose until set: an engine busy opening or deleting a large torrent.</summary>
+    public ManualResetEventSlim? EngineGate { get; set; }
+
+    public TorrentStats GetStats(int torrentId)
+    {
+        EngineGate?.Wait(TimeSpan.FromSeconds(30));
+        return Stats;
+    }
+
+    public void Remove(int torrentId, bool deleteFiles)
+    {
+        EngineGate?.Wait(TimeSpan.FromSeconds(30));
+        lock (Calls) Calls.Add($"Remove {torrentId} {deleteFiles}");
+    }
+
+    public void Dispose()
+    {
+        EngineGate?.Wait(TimeSpan.FromSeconds(30));
+        lock (Calls) Calls.Add("Dispose");
+        IsStarted = false;
+    }
 }
 
 public sealed class FakeDialogs : IDialogService

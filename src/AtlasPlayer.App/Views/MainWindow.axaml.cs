@@ -64,7 +64,7 @@ public partial class MainWindow : Window
             UpdateOverlays();
             if (++_ticks % 4 == 0)
             {
-                if (Vm.IsTorrent) Vm.RefreshTorrentStats();
+                if (Vm.IsTorrent) _ = Vm.RefreshTorrentStats();
                 Vm.RefreshHealth();
             }
         };

@@ -545,11 +545,43 @@ public class TorrentTests
     }
 
     [Fact]
+    public async Task A_busy_engine_never_holds_the_window()
+    {
+        using var r = new Rig();
+        await r.Vm.OpenInputAsync(Magnet);
+        using var busy = new ManualResetEventSlim(false);
+        r.Torrents.EngineGate = busy;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var poll = r.Vm.RefreshTorrentStats(); // the engine is opening a large torrent's files
+        Assert.Same(poll, r.Vm.RefreshTorrentStats()); // one at a time: the next tick skips
+        Assert.False(poll.IsCompleted);
+        // Closing the window with the torrent playing: it's closed in the background, and the
+        // engine that doesn't answer is left behind after the limit, not waited for.
+        r.Vm.Dispose();
+        Assert.InRange(clock.Elapsed, TimeSpan.Zero, MainViewModel.ShutdownLimit + TimeSpan.FromSeconds(2));
+        busy.Set();
+        await poll;
+    }
+
+    [Fact]
+    public async Task The_torrent_cache_is_cleared_without_waiting_for_the_disk()
+    {
+        using var r = new Rig();
+        var film = Path.Combine(r.Paths.TorrentCache, "abcdef", "Film");
+        Directory.CreateDirectory(film);
+        await using (var f = File.Create(Path.Combine(film, "film.mkv"))) f.SetLength(4L << 30); // sparse
+        var clearing = r.Vm.ClearTorrentCache();
+        Assert.False(Directory.Exists(Path.Combine(r.Paths.TorrentCache, "abcdef"))); // moved aside at once
+        await clearing;
+        Assert.Empty(Directory.EnumerateFileSystemEntries(r.Paths.TorrentCache));
+    }
+
+    [Fact]
     public async Task Stats_show_speed_peers_and_progress_of_the_selected_file()
     {
         using var r = new Rig();
         await r.Vm.OpenInputAsync(Magnet);
-        r.Vm.RefreshTorrentStats();
+        await r.Vm.RefreshTorrentStats();
         Assert.Equal("↓ 3.5 MiB/s · 7 peers · 50% downloaded", r.Vm.TorrentStatus); // nothing playing yet: no "s ahead"
     }
 
