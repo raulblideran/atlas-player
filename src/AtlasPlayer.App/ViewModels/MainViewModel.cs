@@ -173,10 +173,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void OpenPendingWhenReady()
     {
         if (_player is null || (_discPlayerFactory is not null && _discSurface is null)) return;
+        _surfacesReady.TrySetResult();
         if (_pendingOpen is not { } p) return;
         _pendingOpen = null;
         PendingOpenTask = OpenInputAsync(p);
     }
+
+    private readonly TaskCompletionSource _surfacesReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Every video surface exists (the engines can open): a selection opened at startup waits for
+    /// it, so all of it plays rather than just the first file (only one could wait as pending).
+    /// </summary>
+    private Task WhenSurfacesReady() =>
+        _player is not null && (_discPlayerFactory is null || _discSurface is not null) ? Task.CompletedTask : _surfacesReady.Task;
 
     /// <summary>What was opened at startup, once the surfaces existed; tests await it.</summary>
     internal Task PendingOpenTask { get; private set; } = Task.CompletedTask;
@@ -1210,6 +1220,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task OpenArgumentsAsync(IReadOnlyList<string> args)
     {
+        await WhenSurfacesReady();
         var local = args.Where(LaunchArgs.IsLocal).ToList();
         if (local.Count > 0) await DropAsync(local, null);
         else if (args.FirstOrDefault() is { } link) await OpenInputAsync(link);

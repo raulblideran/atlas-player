@@ -29,6 +29,20 @@ public class LaunchTests
     }
 
     [Fact]
+    public async Task Files_passed_before_the_window_exists_all_play()
+    {
+        // A file manager hands several files to one start: they arrive before the video surface
+        // does. beta.15 kept the first as "pending" and dropped the rest.
+        using var r = new Rig(attach: false);
+        var (a, b) = (r.MediaFile("a.mkv"), r.MediaFile("b.mkv"));
+        var launch = r.Vm.LaunchAsync([b, a]);
+        Assert.False(launch.IsCompleted);
+        r.Vm.AttachPlayer(42);
+        await launch;
+        Assert.Equal([$"Open {a}", $"Append {b}"], r.Player.Calls.Where(x => x.StartsWith("Open") || x.StartsWith("Append")));
+    }
+
+    [Fact]
     public async Task A_link_on_its_own_opens()
     {
         using var r = new Rig();
