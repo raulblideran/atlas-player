@@ -3,6 +3,45 @@
 Versions follow `MAJOR.MINOR.PATCH`. The in-app version (welcome screen, Settings → About)
 also shows the git commit a build came from, e.g. `1.1.0 (50919f7)`.
 
+## 2.0.0-beta.16 — 2026-12-07
+
+A **beta** of 2.0.0, from beta.15's test: DVD rips deinterlace, torrents close without freezing,
+and opening a file while one plays now plays it. Please try ripping a DVD and closing a big torrent
+on Windows.
+
+- **DVD rips deinterlace.** An encoded rip (x264 or x265, BWDIF or QTGMC) could come out
+  untouched: interlaced, at the disc's frame rate. The rip only checked the picture when the
+  disc's flags said "interlaced", and those flags come from the title's first pictures, which
+  are often black or a logo coded as progressive (5 of 20 concert DVDs tried here). Now the
+  picture itself is always checked, at three places, and a new choice says when to deinterlace:
+  **Auto** (when the picture is interlaced), **Always**, or **Off**. The rip says what it did
+  ("deinterlaced with BWDIF to 50p", or "not deinterlaced: the picture is progressive"), and
+  writes a short log beside the MKV with what the check found.
+- **No freezes after closing torrents with large files.** Their files are now moved aside at once
+  and deleted in the background (deleting a big file written piece by piece can take seconds).
+  The torrent line's numbers are fetched off the window's thread, and closing the window no
+  longer waits on the torrent engine or the disk.
+- **Opening a file while something plays plays it** (before, it was queued). Several files opened
+  together stay together: the first plays, the rest queue behind it. Settings → Playback →
+  Opening files has two other choices: **Opens in a new window** (one per selection, even for the
+  file already playing), and **Queued if from the same folder** (a file from the folder of the one
+  playing joins the queue, any other plays instead).
+- **The queue.** **Q**, the new Queue button on the bar (or More → Queue) shows what plays and
+  what's next at the video's right edge, in every theme: click a file to play it, drag it to move
+  it, ✕ to take it off, Clear, and Save or Load it as an .m3u playlist. A torrent's files are its
+  queue. Bars still arranged as one of the presets get the button; others have it in More.
+- **CD rips say whether each track is accurate.** After a rip the window lists every track: ✓
+  accurate, ✗ not, ? neither database knows the disc, with AccurateRip's confidence and, new, the
+  **CUETools database**'s (CTDB), a second opinion the log includes too.
+- **Verify a CD rip…** (in the rip window, and the More and Open menus) checks a rip already on
+  disk, from Atlas Player or any other ripper: a folder with a file per track. The disc's layout
+  comes from its log, else its cue sheet, else the files' lengths.
+- **The time left** shows beside a rip's progress.
+- **Rips go exactly where "Save in" says.** No folder is made inside it any more; the window fills
+  it in for you (Music/Artist/Album (Year) for a CD, Videos/disc name for a DVD), and you can
+  change it.
+- **Messages go after 5 seconds**, a rip's result ("Rip cancelled: nothing was kept") included.
+
 ## 2.0.0-beta.15 — 2026-11-28
 
 A **beta** of 2.0.0: beta.14's "one window" fixed, on Windows above all. Please try it there.

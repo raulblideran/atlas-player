@@ -83,6 +83,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.0.0-beta.16" date="2026-12-07" type="development">
+      <description>
+        <p>DVD rips deinterlace again, no torrent freezes on close, a queue panel, open-file choices, CD rips checked with the CUETools database</p>
+      </description>
+    </release>
     <release version="2.0.0-beta.15" date="2026-11-28" type="development">
       <description>
         <p>One window on Windows too, files opened together queue behind the first</p>
