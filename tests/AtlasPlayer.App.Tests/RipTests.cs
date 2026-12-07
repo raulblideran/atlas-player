@@ -62,7 +62,16 @@ public class RipDialogTests
         Assert.Equal(["One", "Two", "Three"], vm.Tracks.Select(t => t.Title));
         Assert.Equal(1, vm.FormatIndex); // no FLAC encoder given: WAV
         Assert.Contains("isn't in AccurateRip's list", vm.OffsetNote);
-        Assert.Equal(r.Paths.Music, vm.CdFolder);
+        // Save in follows the tags (Music/Artist/Album) until it's set by hand; then it stays.
+        Assert.Equal(Path.Combine(r.Paths.Music, "Test Artist", "Test Album"), vm.CdFolder);
+        vm.Album = "Test Album: Deluxe";
+        vm.Date = "1991";
+        Assert.Equal(Path.Combine(r.Paths.Music, "Test Artist", "Test Album - Deluxe (1991)"), vm.SaveFolder);
+        var folder = Path.Combine(r.Paths.Music, "My rips");
+        vm.SaveFolder = folder;
+        vm.Album = "Test Album";
+        vm.Date = "";
+        Assert.Equal(folder, vm.SaveFolder);
 
         vm.Tracks[1].Title = "Two (Remix)";
         vm.OffsetText = "+6";
@@ -71,7 +80,7 @@ public class RipDialogTests
         vm.StartCommand.Execute(null);
         await Until(() => !r.Vm.IsRipping && r.Vm.RipResult.Length > 0);
         Assert.StartsWith("Ripped 3 tracks", r.Vm.RipResult);
-        var folder = Path.Combine(r.Paths.Music, "Test Artist", "Test Album");
+        // Exactly there: no Artist/Album folder made inside it.
         Assert.Equal(folder, r.Vm.LastRipFolder);
         Assert.True(File.Exists(Path.Combine(folder, "02 - Two (Remix).wav")));
         Assert.Contains("6 (set by hand)", File.ReadAllText(Path.Combine(folder, "Test Artist - Test Album.log")));
@@ -129,7 +138,7 @@ public class RipDialogTests
         Assert.True(vm.IsMkv);
         // The raw drive on Linux, for libdvdcss's keys; on Windows the drive by its name ("D:").
         Assert.Equal(OperatingSystem.IsWindows() ? "sr1" : "/dev/sr1", vm.Source);
-        Assert.Equal(r.Paths.Videos, vm.DvdFolder);
+        Assert.Equal(Path.Combine(r.Paths.Videos, "Concert"), vm.DvdFolder);
         vm.DvdModeIndex = 1;
         Assert.False(vm.IsMkv);
         vm.UseDvdSource("/home/me/Concert.iso");
@@ -176,6 +185,28 @@ public class RipDialogTests
         await rip;
         Assert.False(r.Vm.IsRipping);
         Assert.Contains("cancelled", r.Vm.RipResult);
+        // Said for 5 s, then gone (beta.15 kept it until the next rip).
+        await Task.Delay(MainViewModel.MessageMilliseconds + 600);
+        Assert.Equal("", r.Vm.RipResult);
+    }
+
+    [Fact]
+    public void The_time_left_is_said_once_the_rip_is_under_way()
+    {
+        var now = TimeSpan.Zero;
+        var eta = new MainViewModel.RipEta(() => now);
+        now = TimeSpan.FromSeconds(5);
+        Assert.Null(eta.Update(0.10)); // too soon to tell
+        now = TimeSpan.FromSeconds(60);
+        Assert.Equal(540, eta.Update(0.10)!.Value.TotalSeconds, 0.5); // a tenth in a minute: nine to go
+        now = TimeSpan.FromSeconds(70);
+        // Eased: about 8 min 50 s, not jumping to the 4 min 40 s a sudden 20% would say.
+        Assert.InRange(eta.Update(0.20)!.Value.TotalSeconds, 400, 520);
+        Assert.Equal("12 min left", MainViewModel.Left(TimeSpan.FromSeconds(700)));
+        Assert.Equal("1 h 05 min left", MainViewModel.Left(TimeSpan.FromMinutes(64.5)));
+        Assert.Equal("40 s left", MainViewModel.Left(TimeSpan.FromSeconds(37)));
+        Assert.Equal("Writing title 1 · 37% · 1.2× · 12 min left",
+            MainViewModel.DescribeRip(new Core.Ripping.RipProgress("Writing title 1", 0, 0, 0.37, 1.2), TimeSpan.FromSeconds(700)));
     }
 
     [Theory]

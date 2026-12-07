@@ -31,6 +31,28 @@ public static class RipNames
         return safe.Length == 0 ? "_" : safe;
     }
 
+    /// <summary>
+    /// The folder a rip goes in, exactly as given ("Save in"): made when it isn't there. True when
+    /// it was made, so a rip that fails or is cancelled can take it away again.
+    /// </summary>
+    public static bool Ensure(string folder)
+    {
+        if (Directory.Exists(folder)) return false;
+        Directory.CreateDirectory(folder);
+        return true;
+    }
+
+    /// <summary>A folder a rip made, taken away again if nothing is left in it; one that was there stays.</summary>
+    public static void RemoveIfMadeAndEmpty(string folder, bool made)
+    {
+        if (!made) return;
+        try
+        {
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>A folder under <paramref name="parent"/> no rip has used: "Name", else "Name (1)" and so on.</summary>
     public static string NewFolder(string parent, string name)
     {

@@ -66,6 +66,13 @@ public sealed record CdRipResult(string Folder, IReadOnlyList<CdTrackResult> Tra
 public sealed class CdRipper(HttpClient http, string cacheFolder)
 {
     /// <summary>
+    /// The folder the rip window suggests for a disc: "Artist/Album (Year)" under
+    /// <paramref name="music"/>, " (CD 2)" for a set's second disc.
+    /// </summary>
+    public static string AlbumFolder(string music, AlbumTags tags) => Path.Combine(music, RipNames.Safe(tags.AlbumArtist),
+        RipNames.Safe(tags.Year is { } y ? $"{tags.Album} ({y})" : tags.Album) + (tags.DiscTotal > 1 ? $" (CD {tags.DiscNumber})" : ""));
+
+    /// <summary>
     /// Reads the disc's TOC, texts and catalogue number, and looks it up (MusicBrainz, AccurateRip,
     /// the drive's offset), unless <paramref name="online"/> is off. Lookups that fail are skipped.
     /// </summary>
@@ -108,12 +115,10 @@ public sealed class CdRipper(HttpClient http, string cacheFolder)
         var whole = picked.Count == audio.Count;
         var tags = o.Tags;
         var written = new List<string>();
-        var folderName = RipNames.Safe(tags.Year is { } y ? $"{tags.Album} ({y})" : tags.Album)
-                         + (tags.DiscTotal > 1 ? $" (CD {tags.DiscNumber})" : "");
-        var artistFolder = Path.Combine(o.OutputRoot, RipNames.Safe(tags.AlbumArtist));
-        // A whole disc gets a folder of its own; a few tracks join the album's (ripped a few at a time).
-        var folder = whole ? RipNames.NewFolder(artistFolder, folderName) : Path.Combine(artistFolder, folderName);
-        Directory.CreateDirectory(folder);
+        // The files go in the folder asked for, as it is: the window suggests "Artist/Album (Year)"
+        // under Music (AlbumFolder), and whatever it says is used.
+        var folder = o.OutputRoot;
+        var madeFolder = RipNames.Ensure(folder);
         try
         {
             progress?.Report(new RipProgress("Reading the disc", 0, picked.Count, 0));
@@ -208,13 +213,7 @@ public sealed class CdRipper(HttpClient http, string cacheFolder)
                 try { File.Delete(f); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
-            try
-            {
-                if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
-                var artist = Path.GetDirectoryName(folder)!;
-                if (!Directory.EnumerateFileSystemEntries(artist).Any()) Directory.Delete(artist);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            RipNames.RemoveIfMadeAndEmpty(folder, madeFolder);
             throw;
         }
     }

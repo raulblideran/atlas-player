@@ -478,7 +478,8 @@ public class CdRipTests
         {
             Tags = Tags(toc), Format = CdRipFormat.Wav, OutputRoot = root, Offset = 6, AppVersion = "1.10.0",
         });
-        Assert.Equal(Path.Combine(root, "Test Artist", "Test - Album (1991)"), result.Folder);
+        Assert.Equal(root, result.Folder); // exactly the folder asked for (2.0.0-beta.16)
+        Assert.Equal(Path.Combine(root, "Test Artist", "Test - Album (1991)"), CdRipper.AlbumFolder(root, Tags(toc))); // what the window suggests
         Assert.Equal(["01 - Song 1.wav", "02 - Guest - Song 2.wav", "03 - Song 3.wav"], result.Tracks.Select(t => Path.GetFileName(t.File)));
         var wav = File.ReadAllBytes(result.Tracks[1].File);
         Assert.Equal("RIFF", Encoding.ASCII.GetString(wav, 0, 4));
@@ -522,7 +523,7 @@ public class CdRipTests
         {
             Tags = Tags(toc), Format = CdRipFormat.Wav, OutputRoot = output, Offset = 0, Tracks = [2], Cover = cover,
         });
-        var folder = Path.Combine(output, "Test Artist", "Test - Album (1991)");
+        var folder = output;
         Assert.Equal(folder, second.Folder);
         Assert.Equal(["02 - Guest - Song 2.wav"], second.Tracks.Select(t => Path.GetFileName(t.File)));
         Assert.Equal(whole.Tracks[1].Read.Copy.Crc32, second.Tracks[0].Read.Copy.Crc32);

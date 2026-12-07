@@ -449,8 +449,7 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
                 : picked.Count == 1 ? $"Track {picked[0].Number} of {Tracks.Count}"
                 : $"{picked.Count} of {Tracks.Count} tracks";
             var length = picked.All(t => t.Length is not null) ? $" · {Duration(TimeSpan.FromTicks(picked.Sum(t => t.Length!.Value.Ticks)))}" : "";
-            var some = picked.Count < Tracks.Count ? ", in the album's folder" : "";
-            return count + length + some;
+            return count + length;
         }
     }
 
@@ -578,9 +577,17 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
 
     /// <summary>The MKV's video: 0 copied, 1 x264, 2 x265 (<see cref="DvdVideo"/>).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(MkvNote), nameof(ShowDeinterlacing), nameof(RipSummary))]
+    [NotifyPropertyChangedFor(nameof(MkvNote), nameof(ShowDeinterlacing), nameof(ShowDeinterlacer), nameof(RipSummary))]
     [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(NextCommand))]
     private int _dvdVideoIndex;
+
+    /// <summary>When the video is deinterlaced: 0 Auto, 1 Always, 2 Off (<see cref="DeinterlaceMode"/>).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MkvNote), nameof(ShowDeinterlacer), nameof(UsesQtgmc), nameof(RipSummary))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(NextCommand))]
+    private int _deinterlaceModeIndex;
+
+    public DeinterlaceMode Deinterlace => (DeinterlaceMode)Math.Clamp(DeinterlaceModeIndex, 0, 2);
 
     /// <summary>0 BWDIF, 1 QTGMC.</summary>
     [ObservableProperty]
@@ -643,7 +650,9 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
 
     /// <summary>Deinterlacing choices apply to encoded video; a copy keeps the disc's fields.</summary>
     public bool ShowDeinterlacing => Video != DvdVideo.Copy;
-    public bool UsesQtgmc => DeinterlacerIndex == 1;
+    /// <summary>The deinterlacer and frame rate, unless deinterlacing is off.</summary>
+    public bool ShowDeinterlacer => ShowDeinterlacing && Deinterlace != DeinterlaceMode.Off;
+    public bool UsesQtgmc => DeinterlacerIndex == 1 && Deinterlace != DeinterlaceMode.Off;
 
     /// <summary>Mixing down applies to converted audio: audio-only files, or an MKV's FLAC or AAC.</summary>
     public bool CanDownmix => IsAudioOnly || AudioCodecIndex != 0;
@@ -699,9 +708,12 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
             var rate = FrameRateIndex == 0
                 ? "each field becomes a frame (50 a second, 59.94 for NTSC), so motion stays as smooth as on the disc"
                 : "at the disc's own rate (25 frames a second, 29.97 for NTSC)";
+            if (Deinterlace == DeinterlaceMode.Off) return "Nothing is deinterlaced: interlaced video keeps its fields, combed on most screens.";
+            var which = Deinterlace == DeinterlaceMode.Always ? "The video is deinterlaced, whatever it looks like," : "Interlaced video is deinterlaced";
             return UsesQtgmc
-                ? $"Interlaced video is deinterlaced with QTGMC ({QtgmcPresets[Math.Clamp(QtgmcPresetIndex, 0, QtgmcPresets.Count - 1)]}): {rate}. QTGMC is slow, often slower than the encode itself, but gives the cleanest result."
-                : $"Interlaced video is deinterlaced with BWDIF, as Atlas Player plays DVDs: {rate}.";
+                ? $"{which} with QTGMC ({QtgmcPresets[Math.Clamp(QtgmcPresetIndex, 0, QtgmcPresets.Count - 1)]}): {rate}. QTGMC is slow, often slower than the encode itself, but gives the cleanest result."
+                : $"{which} with BWDIF, as Atlas Player plays DVDs: {rate}."
+                  + (Deinterlace == DeinterlaceMode.Auto ? " The picture is checked at three places; the rip says what it found." : "");
         }
     }
 
@@ -739,18 +751,42 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
 
     // ---- The last step ----------------------------------------------------------------------
 
-    /// <summary>Where the rip is saved: Music for CDs and DVD audio, Videos for MKVs and the VIDEO_TS folder.</summary>
+    /// <summary>
+    /// Where the rip's files go, exactly ("Save in"): no folder is made inside it. Until it's
+    /// changed by hand it follows the disc: Music/Artist/Album (Year) for a CD, Videos/Disc (or
+    /// Music/Disc for its audio) for a DVD.
+    /// </summary>
     public string SaveFolder
     {
         get => IsCd ? CdFolder : IsAudioOnly ? AudioFolder : DvdFolder;
         set
         {
-            if (IsCd) CdFolder = value;
-            else if (IsAudioOnly) AudioFolder = value;
-            else DvdFolder = value;
+            if (IsCd) (CdFolder, _cdFolderSet) = (value, true);
+            else if (IsAudioOnly) (AudioFolder, _audioFolderSet) = (value, true);
+            else (DvdFolder, _dvdFolderSet) = (value, true);
             OnPropertyChanged();
         }
     }
+
+    // Chosen or typed by hand: the disc's tags no longer change them.
+    private bool _cdFolderSet, _audioFolderSet, _dvdFolderSet;
+
+    /// <summary>The folders the disc suggests, where they weren't set by hand.</summary>
+    private void SuggestFolders()
+    {
+        if (_disc is not null && !_cdFolderSet) CdFolder = CdRipper.AlbumFolder(Main.Paths.Music, EditedTags());
+        if (_dvd is { } dvd)
+        {
+            var name = RipNames.Safe(dvd.Name);
+            if (!_dvdFolderSet) DvdFolder = Path.Combine(Main.Paths.Videos, name);
+            if (!_audioFolderSet) AudioFolder = Path.Combine(Main.Paths.Music, name);
+        }
+        OnPropertyChanged(nameof(SaveFolder));
+    }
+
+    partial void OnAlbumArtistChanged(string value) => SuggestFolders();
+    partial void OnAlbumChanged(string value) => SuggestFolders();
+    partial void OnDateChanged(string value) => SuggestFolders();
 
     /// <summary>The rip in a few lines, on its last step.</summary>
     public string RipSummary
@@ -761,11 +797,10 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
             {
                 var format = FormatIndex == 1 || !HasFlac ? "WAV" : "FLAC (level 8)";
                 var cue = WriteCue ? "a cue sheet" : "no cue sheet";
-                var where = CheckedTracks is null ? "in a folder of their own, Artist / Album (Year)" : "in the album's folder, Artist / Album (Year)";
-                return $"{TracksSummary.Split(',')[0]} as {format}, with {cue}, the cover and a rip log, {where}.";
+                return $"{TracksSummary.Split(',')[0]} as {format}, with {cue}, the cover and a rip log, in the folder below.";
             }
             if (!IsDvd) return "";
-            if (IsBackup) return $"Every file of the disc's VIDEO_TS folder, menus included, decrypted, in a folder named after the disc ({_dvd?.Name}). It plays like the disc.";
+            if (IsBackup) return "Every file of the disc's VIDEO_TS folder, menus included, decrypted, as VIDEO_TS in the folder below. It plays like the disc.";
             var titles = TitleRows.Where(t => t.IsChecked).ToList();
             if (titles.Count == 0) return "No titles ticked.";
             var lines = titles.Select(t => $"Title {t.Number}: {(t.SplitsChapters ? t.ChaptersSummary : "the whole title")}"
@@ -774,7 +809,7 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
             if (IsAudioOnly)
             {
                 var format = AudioFormatIndex == 1 ? "WAV" : "FLAC (level 8)";
-                what = $"Audio only, as {format}: a file for each audio track ticked, of each title or chapter, in a folder named after the disc"
+                what = $"Audio only, as {format}: a file for each audio track ticked, of each title or chapter, in the folder below"
                        + (Downmix ? ", mixed down to stereo." : ", every channel kept.");
             }
             else
@@ -786,7 +821,12 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
                     _ => "the disc's video as it is",
                 };
                 if (Video != DvdVideo.Copy)
-                    video += $" (interlaced video deinterlaced with {(UsesQtgmc ? "QTGMC" : "BWDIF")}, {(FrameRateIndex == 0 ? "a frame per field" : "at the disc's rate")})";
+                    video += Deinterlace switch
+                    {
+                        DeinterlaceMode.Off => " (not deinterlaced)",
+                        DeinterlaceMode.Always => $" (deinterlaced with {(UsesQtgmc ? "QTGMC" : "BWDIF")}, {(FrameRateIndex == 0 ? "a frame per field" : "at the disc's rate")})",
+                        _ => $" (interlaced video deinterlaced with {(UsesQtgmc ? "QTGMC" : "BWDIF")}, {(FrameRateIndex == 0 ? "a frame per field" : "at the disc's rate")})",
+                    };
                 var audio = AudioCodecIndex switch { 1 => "the audio as FLAC", 2 => "the audio as AAC", _ => "the audio as on the disc" };
                 what = $"An MKV for each title, with {video}, {audio}{(Downmix && CanDownmix ? " mixed down to stereo" : "")}, every subtitle track and the chapters.";
             }
@@ -822,6 +862,8 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
         _drive = null;
         _disc = null;
         _dvd = null;
+        (_cdFolderSet, _audioFolderSet, _dvdFolderSet) = (false, false, false);
+        (CdFolder, AudioFolder, DvdFolder) = (Main.Paths.Music, Main.Paths.Music, Main.Paths.Videos);
         Releases.Clear();
         ClearTracks();
         _cueSet = false;
@@ -909,6 +951,7 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TracksSummary));
         StartCommand.NotifyCanExecuteChanged();
         NextCommand.NotifyCanExecuteChanged();
+        SuggestFolders();
         Main.Forget(LoadCoverAsync(tags));
     }
 
@@ -986,6 +1029,7 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
             if (dvd.Titles.Count == 0) throw new InvalidDataException("it lists no titles");
             _dvd = dvd;
             _dvdSource = ripSource;
+            SuggestFolders();
             foreach (var t in dvd.Titles)
             {
                 var row = new RipTitleRow(t) { IsChecked = t.Number == dvd.MainTitle?.Number };
@@ -1066,6 +1110,7 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
             AudioCodec = IsMkv ? (DvdAudioCodec)Math.Clamp(AudioCodecIndex, 0, 2) : DvdAudioCodec.Original,
             AudioFormat = AudioFormatIndex == 1 ? AudioFileFormat.Wav : AudioFileFormat.Flac,
             Deinterlacer = UsesQtgmc ? Deinterlacer.Qtgmc : Deinterlacer.Bwdif,
+            Deinterlace = Deinterlace,
             QtgmcPreset = QtgmcPresets[Math.Clamp(QtgmcPresetIndex, 0, QtgmcPresets.Count - 1)],
             DoubleRate = FrameRateIndex == 0,
             Downmix = Downmix && CanDownmix,

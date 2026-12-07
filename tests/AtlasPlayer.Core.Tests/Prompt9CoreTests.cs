@@ -75,15 +75,61 @@ public class Prompt9RipTests
         Assert.Null(DvdRipper.ParseIdet("[Parsed_idet_0 @ 0x1] Multi frame detection: TFF: 0 BFF: 0 Progressive: 0 Undetermined: 500"));
     }
 
+    // idet counts as (TFF, BFF, progressive); -1 for a sample that couldn't tell.
     [Theory]
-    [InlineData("tt", VideoScan.TopFieldFirst, VideoScan.TopFieldFirst)]
-    [InlineData("tt", VideoScan.Progressive, VideoScan.Progressive)] // a film flagged interlaced
-    [InlineData("tt", null, VideoScan.TopFieldFirst)] // a sample that couldn't tell (black): the flags
-    [InlineData("bb", null, VideoScan.BottomFieldFirst)]
-    [InlineData("progressive", VideoScan.TopFieldFirst, VideoScan.Progressive)]
-    [InlineData(null, VideoScan.TopFieldFirst, VideoScan.Progressive)]
-    public void Flags_say_and_the_picture_confirms(string? fieldOrder, VideoScan? sample, VideoScan expected) =>
-        Assert.Equal(expected, DvdRipper.Decide(fieldOrder, sample));
+    [InlineData("tt", 501, 0, 0, VideoScan.TopFieldFirst)]
+    [InlineData("tt", 12, 3, 480, VideoScan.Progressive)] // a film flagged interlaced
+    [InlineData("tt", -1, 0, 0, VideoScan.TopFieldFirst)] // a sample that couldn't tell (black): the flags
+    [InlineData("bb", -1, 0, 0, VideoScan.BottomFieldFirst)]
+    [InlineData("tb", -1, 0, 0, VideoScan.BottomFieldFirst)] // coded top first, shown bottom first
+    [InlineData("bt", -1, 0, 0, VideoScan.TopFieldFirst)]
+    // Flagged progressive, from the title's first pictures (black, a logo): the picture decides,
+    // when it's clearly interlaced. These rips came out untouched in beta.15.
+    [InlineData("progressive", 600, 2, 10, VideoScan.TopFieldFirst)]
+    [InlineData(null, 3, 420, 4, VideoScan.BottomFieldFirst)]
+    [InlineData("progressive", 0, 0, 999, VideoScan.Progressive)]
+    [InlineData("progressive", 40, 0, 300, VideoScan.Progressive)] // idet's misjudged frames on a progressive film
+    [InlineData("unknown", -1, 0, 0, VideoScan.Progressive)]
+    public void Auto_the_flags_say_and_the_picture_confirms(string? fieldOrder, long tff, long bff, long progressive, VideoScan expected) =>
+        Assert.Equal(expected, DvdRipper.Decide(DeinterlaceMode.Auto, fieldOrder, tff < 0 ? null : new IdetCounts(tff, bff, progressive)));
+
+    [Theory]
+    [InlineData("progressive", 0, 0, 999, VideoScan.TopFieldFirst)] // whatever it looks like; top first, as DVDs are
+    [InlineData("bb", 0, 0, 999, VideoScan.BottomFieldFirst)] // the flags' field order
+    [InlineData("tt", 2, 300, 10, VideoScan.BottomFieldFirst)] // the picture's, over the flags
+    public void Always_deinterlaces(string? fieldOrder, long tff, long bff, long progressive, VideoScan expected) =>
+        Assert.Equal(expected, DvdRipper.Decide(DeinterlaceMode.Always, fieldOrder, new IdetCounts(tff, bff, progressive)));
+
+    [Fact]
+    public void Off_never_deinterlaces() =>
+        Assert.Equal(VideoScan.Progressive, DvdRipper.Decide(DeinterlaceMode.Off, "tt", new IdetCounts(501, 0, 0)));
+
+    [Fact]
+    public void The_picture_is_sampled_in_three_places()
+    {
+        Assert.Equal([4, 6, 8], DvdRipper.SampleChapters(Enumerable.Range(1, 12).ToList()));
+        Assert.Equal([1, 2], DvdRipper.SampleChapters([1, 2]));
+        Assert.Equal([7], DvdRipper.SampleChapters([7]));
+        // One chapter: a longer sample, a little way in, past black and titles.
+        Assert.Equal((30, 40), DvdRipper.SampleSpan(TimeSpan.FromMinutes(25), 1));
+        Assert.Equal((0, 15), DvdRipper.SampleSpan(TimeSpan.FromSeconds(10), 3));
+        Assert.Equal((0, 15), DvdRipper.SampleSpan(null, 3));
+    }
+
+    [Fact]
+    public void The_rip_says_what_was_done_to_the_picture()
+    {
+        var interlaced = new ScanReport(VideoScan.TopFieldFirst, DeinterlaceMode.Auto, "tt", new IdetCounts(501, 0, 0));
+        Assert.Equal("deinterlaced with BWDIF to 50p", interlaced.Describe(Deinterlacer.Bwdif, "Slower", true, 25));
+        Assert.Equal("deinterlaced with QTGMC (Slower) to 29.97p", interlaced.Describe(Deinterlacer.Qtgmc, "Slower", false, 30000 / 1001.0));
+        Assert.Equal("deinterlaced with BWDIF to 59.94p", interlaced.Describe(Deinterlacer.Bwdif, "Slower", true, 30000 / 1001.0));
+        Assert.Equal("idet: 501 top field first, 0 bottom field first, 0 progressive; flagged tt", interlaced.Evidence);
+        Assert.Equal("not deinterlaced: the picture is progressive",
+            new ScanReport(VideoScan.Progressive, DeinterlaceMode.Auto, "progressive", new IdetCounts(0, 0, 999)).Describe(Deinterlacer.Bwdif, "Slower", true, 25));
+        Assert.Equal("not deinterlaced (switched off)",
+            new ScanReport(VideoScan.Progressive, DeinterlaceMode.Off, "tt", null).Describe(Deinterlacer.Bwdif, "Slower", true, 25));
+        Assert.Equal(25, DvdRipper.ParseFrameRate("""{"streams":[{"codec_type":"video","r_frame_rate":"25/1"}]}"""));
+    }
 
     [Theory]
     [InlineData(1, 1)]

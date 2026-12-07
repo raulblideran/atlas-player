@@ -108,7 +108,7 @@ public class Prompt11Tests
         Assert.True(vm.IsLastStep);
         Assert.False(vm.ShowNext);
         Assert.Contains("with a cue sheet", vm.RipSummary);
-        Assert.Equal(r.Paths.Music, vm.SaveFolder);
+        Assert.Equal(Path.Combine(r.Paths.Music, "Test Artist", "Test Album"), vm.SaveFolder);
         vm.BackCommand.Execute(null);
         Assert.True(vm.OnCdCue);
         vm.Dispose();
@@ -193,9 +193,9 @@ public class Prompt11Tests
         vm.NextCommand.Execute(null);
         Assert.True(vm.OnRip);
         Assert.Contains("VIDEO_TS", vm.RipSummary);
-        Assert.Equal(r.Paths.Videos, vm.SaveFolder);
+        Assert.Equal(Path.Combine(r.Paths.Videos, "The One"), vm.SaveFolder); // named after the disc; used as it is
         vm.DvdModeIndex = 1;
-        Assert.Equal(r.Paths.Music, vm.SaveFolder); // audio goes to Music
+        Assert.Equal(Path.Combine(r.Paths.Music, "The One"), vm.SaveFolder); // audio goes to Music
     }
 
     [Fact]
@@ -247,7 +247,7 @@ public class Prompt11Tests
         Assert.Equal(DvdRipMode.AudioOnly, job.Mode);
         Assert.Equal(AudioFileFormat.Flac, job.AudioFormat);
         Assert.False(job.Downmix);
-        Assert.Equal(r.Paths.Music, job.OutputRoot);
+        Assert.Equal(Path.Combine(r.Paths.Music, "The One"), job.OutputRoot);
         Assert.Contains("keeps all its channels", vm.AudioNote);
         vm.AudioFormatIndex = 1;
         vm.ChapterFiles = true;

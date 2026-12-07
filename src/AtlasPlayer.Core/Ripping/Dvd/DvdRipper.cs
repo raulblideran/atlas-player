@@ -64,6 +64,56 @@ public enum AudioFileFormat { Flac, Wav }
 /// <summary>How a title's video is scanned, which the encoders need to know.</summary>
 public enum VideoScan { Progressive, TopFieldFirst, BottomFieldFirst }
 
+/// <summary>When an encoded MKV's video is deinterlaced.</summary>
+public enum DeinterlaceMode
+{
+    /// <summary>When the picture is interlaced: the flags, and FFmpeg's idet over samples of the picture.</summary>
+    Auto,
+    /// <summary>Whatever the picture looks like.</summary>
+    Always,
+    /// <summary>Never: the frames are encoded as they are.</summary>
+    Off,
+}
+
+/// <summary>FFmpeg idet's multi-frame counts over the samples.</summary>
+public readonly record struct IdetCounts(long Tff, long Bff, long Progressive);
+
+/// <summary>What was decided about a title's picture, and from what: said in the rip's result and its log.</summary>
+public sealed record ScanReport(VideoScan Scan, DeinterlaceMode Mode, string? FieldOrder, IdetCounts? Counts)
+{
+    public bool Interlaced => Scan != VideoScan.Progressive;
+
+    /// <summary>"idet: 501 top field first, 0 bottom field first, 0 progressive; flagged tt".</summary>
+    public string Evidence
+    {
+        get
+        {
+            var idet = Counts is { } c
+                ? string.Create(CultureInfo.InvariantCulture, $"idet: {c.Tff} top field first, {c.Bff} bottom field first, {c.Progressive} progressive")
+                : Mode == DeinterlaceMode.Off ? "not looked at" : "idet couldn't tell";
+            return $"{idet}; flagged {FieldOrder ?? "nothing"}";
+        }
+    }
+
+    /// <summary>
+    /// "deinterlaced with BWDIF to 50p", "not deinterlaced: the picture is progressive",
+    /// "not deinterlaced (switched off)".
+    /// </summary>
+    public string Describe(Deinterlacer deinterlacer, string qtgmcPreset, bool doubleRate, double? frameRate)
+    {
+        if (!Interlaced)
+            return Mode == DeinterlaceMode.Off ? "not deinterlaced (switched off)" : "not deinterlaced: the picture is progressive";
+        var how = deinterlacer == Deinterlacer.Qtgmc ? $"QTGMC ({qtgmcPreset})" : "BWDIF";
+        var rate = frameRate is > 0 and var r ? " to " + Rate(doubleRate ? 2 * r : r) : doubleRate ? ", a frame per field" : "";
+        return $"deinterlaced with {how}{rate}";
+    }
+
+    /// <summary>"50p", "59.94p", "25p".</summary>
+    internal static string Rate(double fps) => Math.Abs(fps - Math.Round(fps)) < 0.005
+        ? string.Create(CultureInfo.InvariantCulture, $"{Math.Round(fps):0}p")
+        : string.Create(CultureInfo.InvariantCulture, $"{fps:0.##}p");
+}
+
 public sealed record DvdRipOptions
 {
     /// <summary>A drive ("D:", "/dev/sr0"), an image (.iso) or a VIDEO_TS folder.</summary>
@@ -81,6 +131,8 @@ public sealed record DvdRipOptions
     public DvdAudioCodec AudioCodec { get; init; } = DvdAudioCodec.Original;
     public AudioFileFormat AudioFormat { get; init; } = AudioFileFormat.Flac;
     public Deinterlacer Deinterlacer { get; init; } = Deinterlacer.Bwdif;
+    /// <summary>When the video is deinterlaced (an encoded MKV's; a copy never is).</summary>
+    public DeinterlaceMode Deinterlace { get; init; } = DeinterlaceMode.Auto;
     /// <summary>QTGMC's preset: Medium, Slow, Slower, Very Slow, Placebo.</summary>
     public string QtgmcPreset { get; init; } = Qtgmc.DefaultPreset;
     /// <summary>A frame per field (50p, 59.94p) when deinterlacing; otherwise the disc's rate (25p, 29.97p).</summary>
@@ -125,7 +177,13 @@ public sealed record ProbedStream(string Type, string Codec, int? Id, int Channe
 
 /// <param name="Output">The VIDEO_TS folder's parent, the MKV, or the folder of a chapter-per-file rip.</param>
 /// <param name="Problems">What didn't read (zero-filled), file by file.</param>
-public sealed record DvdRipResult(string Output, IReadOnlyList<string> Problems, long Bytes);
+/// <param name="Picture">What was done to an encoded title's picture ("deinterlaced with BWDIF to 50p"), title by title; empty for copies.</param>
+public sealed record DvdRipResult(string Output, IReadOnlyList<string> Problems, long Bytes)
+{
+    public IReadOnlyList<string> Picture { get; init; } = [];
+    /// <summary>Every file the rip wrote (deleted again if a later title fails).</summary>
+    public IReadOnlyList<string> Files { get; init; } = [];
+}
 
 /// <summary>
 /// Rips a DVD: either its VIDEO_TS folder as it is, decrypted (libdvdread and libdvdcss, as
@@ -147,9 +205,13 @@ public static class DvdRipper
 
     private static DvdRipResult Backup(DvdInfo info, DvdRipOptions o, IProgress<RipProgress>? progress, CancellationToken ct)
     {
-        var name = RipNames.Safe(o.Name ?? info.Name);
-        var folder = RipNames.NewFolder(o.OutputRoot, name);
+        // VIDEO_TS goes in the folder asked for, as it is (the window suggests one named after the disc).
+        var folder = o.OutputRoot;
         var videoTs = Path.Combine(folder, "VIDEO_TS");
+        if (Directory.Exists(videoTs) && Directory.EnumerateFileSystemEntries(videoTs).Any())
+            throw new InvalidOperationException($"{folder} already has a VIDEO_TS folder: pick another folder to save in");
+        var madeRoot = RipNames.Ensure(folder);
+        var madeAudioTs = !Directory.Exists(Path.Combine(folder, "AUDIO_TS"));
         Directory.CreateDirectory(videoTs);
         Directory.CreateDirectory(Path.Combine(folder, "AUDIO_TS"));
         var problems = new List<string>();
@@ -210,7 +272,9 @@ public static class DvdRipper
         }
         catch
         {
-            TryDelete(folder);
+            TryDelete(videoTs);
+            if (madeAudioTs) TryDelete(Path.Combine(folder, "AUDIO_TS"));
+            RipNames.RemoveIfMadeAndEmpty(folder, madeRoot);
             throw;
         }
     }
@@ -270,7 +334,24 @@ public static class DvdRipper
         b.Append($"Disc   : {info.Name}\r\nSource : {o.Source}\r\nDate   : {DateTime.Now.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture)}\r\n\r\n");
         foreach (var t in info.Titles) b.Append(t.Label).Append("\r\n");
         b.Append("\r\n").Append(problems.Count == 0 ? "Every block read.\r\n" : string.Join("\r\n", problems) + "\r\n");
-        File.WriteAllText(Path.Combine(folder, "Atlas Player rip.log"), b.ToString(), new UTF8Encoding(true));
+        File.WriteAllText(RipNames.NewFile(folder, "Atlas Player rip", ".log"), b.ToString(), new UTF8Encoding(true));
+    }
+
+    /// <summary>An encoded MKV's log, beside it: what the picture was found to be, and what was done to it.</summary>
+    private static void WriteEncodeLog(string file, DvdInfo info, DvdRipOptions o, DvdTitle title, IReadOnlyList<int>? chapters,
+        ScanReport report, string picture, bool qtgmc)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var b = new StringBuilder();
+        b.Append("Atlas Player — DVD rip (MKV, video encoded)\r\n\r\n");
+        b.Append($"Disc        : {info.Name}\r\nSource      : {o.Source}\r\nDate        : {DateTime.Now.ToString("d MMMM yyyy, HH:mm", inv)}\r\n");
+        b.Append($"Title       : {title.Number}" + (chapters is null ? "" : $", {ChaptersLabel(chapters).ToLowerInvariant()}") + "\r\n\r\n");
+        b.Append($"Deinterlace : {o.Deinterlace}\r\nPicture     : {picture}\r\n              {report.Evidence}\r\n");
+        var filter = qtgmc ? $"QTGMC preset {o.QtgmcPreset}, {(o.DoubleRate ? "a frame per field" : "a frame per frame")}"
+            : string.Join(" ", VideoArguments(o.Video, report.Scan, o.DoubleRate).Take(2).Where(a => !a.StartsWith('-')));
+        if (report.Interlaced) b.Append($"Filter      : {filter}\r\n");
+        b.Append($"Video       : {string.Join(" ", VideoArguments(o.Video, report.Scan, o.DoubleRate, qtgmc ? Deinterlacer.Qtgmc : Deinterlacer.Bwdif).Where(a => a != "-filter:v" && !a.StartsWith("bwdif", StringComparison.Ordinal)))}\r\n");
+        File.WriteAllText(file, b.ToString(), new UTF8Encoding(true));
     }
 
     // ---- MKV: one title, nothing re-encoded -------------------------------------------------------
@@ -650,6 +731,24 @@ public static class DvdRipper
         return (streams, duration);
     }
 
+    /// <summary>The video's frame rate as ffprobe tells it ("25/1", "30000/1001"); null when it doesn't.</summary>
+    internal static double? ParseFrameRate(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("streams", out var list)) return null;
+        foreach (var s in list.EnumerateArray())
+            if (s.TryGetProperty("codec_type", out var t) && t.GetString() == "video")
+            {
+                if (!s.TryGetProperty("r_frame_rate", out var r) || r.GetString() is not { } rate) return null;
+                var parts = rate.Split('/');
+                return parts.Length == 2
+                       && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var n)
+                       && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && n > 0 && d > 0
+                    ? n / d : null;
+            }
+        return null;
+    }
+
     /// <summary>Each audio stream's bits per sample as ffprobe tells it (bits_per_raw_sample; 0 when it doesn't).</summary>
     internal static List<int> ParseAudioBits(string json)
     {
@@ -674,17 +773,17 @@ public static class DvdRipper
     }
 
     /// <summary>
-    /// What the frames themselves look like: FFmpeg's idet over a sample, its multi-frame counts
-    /// summed (a filter graph set up twice prints twice). Null when it couldn't tell (black, titles).
+    /// What the frames themselves look like: FFmpeg's idet over the samples, its multi-frame
+    /// counts summed (a filter graph set up twice prints twice). Null when nothing was counted.
     /// </summary>
-    internal static VideoScan? ParseIdet(string log)
+    internal static IdetCounts? ParseIdetCounts(string log)
     {
         long tff = 0, bff = 0, progressive = 0;
         foreach (var line in log.Split('\n'))
         {
             var at = line.IndexOf("Multi frame detection:", StringComparison.Ordinal);
             if (at < 0) continue;
-            var words = line[(at + 22)..].Split([' ', ':'], StringSplitOptions.RemoveEmptyEntries);
+            var words = line[(at + 22)..].Split([' ', ':', '\r'], StringSplitOptions.RemoveEmptyEntries);
             for (var i = 0; i + 1 < words.Length; i += 2)
                 if (long.TryParse(words[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var n))
                     switch (words[i])
@@ -694,26 +793,48 @@ public static class DvdRipper
                         case "Progressive": progressive += n; break;
                     }
         }
-        if (tff + bff + progressive == 0) return null;
-        if (progressive >= tff + bff) return VideoScan.Progressive;
-        return tff >= bff ? VideoScan.TopFieldFirst : VideoScan.BottomFieldFirst;
+        return tff + bff + progressive == 0 ? null : new IdetCounts(tff, bff, progressive);
     }
 
-    /// <summary>
-    /// The flags say, the picture confirms: plenty of films are flagged interlaced but progressive.
-    /// Flags that say progressive are taken as they are; flagged interlaced, the sample decides,
-    /// unless it couldn't tell.
-    /// </summary>
-    internal static VideoScan Decide(string? fieldOrder, VideoScan? sample)
+    /// <summary>The counts' majority: interlaced (and which field first) or progressive; null when it couldn't tell (black, titles).</summary>
+    internal static VideoScan? ParseIdet(string log) => ParseIdetCounts(log) is not { } c ? null
+        : c.Progressive >= c.Tff + c.Bff ? VideoScan.Progressive
+        : c.Tff >= c.Bff ? VideoScan.TopFieldFirst : VideoScan.BottomFieldFirst;
+
+    /// <summary>The field order ffprobe read ("tt", "bb", "tb", "bt"), as the picture is shown; null for progressive or unknown.</summary>
+    internal static VideoScan? Flagged(string? fieldOrder) => fieldOrder switch
     {
-        VideoScan? flagged = fieldOrder switch
+        // FFmpeg's two letters are the coded order, then the display order: "tb" shows the bottom field first.
+        "tt" or "bt" => VideoScan.TopFieldFirst,
+        "bb" or "tb" => VideoScan.BottomFieldFirst,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Whether the title gets deinterlaced, and which field goes first.
+    /// <list type="bullet">
+    /// <item>Off: never.</item>
+    /// <item>Always: whatever the picture looks like; the field order from the picture, else the flags, else top first (as DVDs are).</item>
+    /// <item>Auto, flagged interlaced: the picture confirms (plenty of films are flagged interlaced but progressive), the flags alone when it couldn't tell.</item>
+    /// <item>Auto, flagged progressive or not at all: only a picture that is clearly interlaced, as playback decides
+    /// (<see cref="Playback.InterlaceVerdict"/>). ffprobe reads the flag from the first pictures, which can be
+    /// progressive-coded black or titles ahead of interlaced footage; and some discs are interlaced footage coded progressive.</item>
+    /// </list>
+    /// </summary>
+    internal static VideoScan Decide(DeinterlaceMode mode, string? fieldOrder, IdetCounts? counts)
+    {
+        if (mode == DeinterlaceMode.Off) return VideoScan.Progressive;
+        var flagged = Flagged(fieldOrder);
+        VideoScan? seen = counts is { } c && c.Tff + c.Bff > 0 ? (c.Tff >= c.Bff ? VideoScan.TopFieldFirst : VideoScan.BottomFieldFirst) : null;
+        if (mode == DeinterlaceMode.Always) return seen ?? flagged ?? VideoScan.TopFieldFirst;
+        if (flagged is { } f)
         {
-            "tt" or "tb" => VideoScan.TopFieldFirst,
-            "bb" or "bt" => VideoScan.BottomFieldFirst,
-            _ => null,
-        };
-        if (flagged is null) return VideoScan.Progressive;
-        return sample ?? flagged.Value;
+            if (counts is not { } k) return f;
+            return k.Progressive >= k.Tff + k.Bff ? VideoScan.Progressive : seen ?? f;
+        }
+        return counts is { } p && Playback.InterlaceVerdict.FromIdet(p.Tff, p.Bff, p.Progressive) is { } order
+            ? order == Playback.FieldOrder.BottomFirst ? VideoScan.BottomFieldFirst : VideoScan.TopFieldFirst
+            : VideoScan.Progressive;
     }
 
     /// <summary>A third of the way in: past the opening titles, where the picture is the film's own.</summary>
@@ -722,19 +843,46 @@ public static class DvdRipper
     /// <summary>The same, among the chapters being ripped.</summary>
     internal static int SampleChapter(IReadOnlyList<int> chapters) => chapters[SampleChapter(chapters.Count) - 1];
 
-    private static async Task<VideoScan> ScanAsync(string ffmpeg, DvdRipOptions o, int sample, string? fieldOrder, CancellationToken ct)
+    /// <summary>
+    /// Where the picture is sampled: up to three chapters, a third, half and two thirds of the way
+    /// through those being ripped (one sample can land on black or a still).
+    /// </summary>
+    internal static IReadOnlyList<int> SampleChapters(IReadOnlyList<int> chapters)
     {
-        if (Decide(fieldOrder, null) == VideoScan.Progressive) return VideoScan.Progressive;
+        if (chapters.Count == 0) return [1];
+        return new[] { SampleChapter(chapters.Count), (chapters.Count + 1) / 2, (2 * chapters.Count + 2) / 3 }
+            .Select(i => chapters[Math.Clamp(i, 1, chapters.Count) - 1]).Distinct().ToList();
+    }
+
+    /// <summary>Seconds of picture idet looks at per sample, and how far into its chapter the sample starts.</summary>
+    internal static (double Skip, double Seconds) SampleSpan(TimeSpan? chapterLength, int samples)
+    {
+        var seconds = samples == 1 ? 40.0 : 15.0;
+        var skip = chapterLength is { } l ? Math.Clamp((l.TotalSeconds - seconds) * 0.25, 0, 30) : 0;
+        return (Math.Round(skip, 1), seconds);
+    }
+
+    private static async Task<ScanReport> ScanAsync(string ffmpeg, DvdRipOptions o, DvdTitle title, IReadOnlyList<int> chapters,
+        string? fieldOrder, CancellationToken ct)
+    {
+        if (o.Deinterlace == DeinterlaceMode.Off) return new ScanReport(VideoScan.Progressive, DeinterlaceMode.Off, fieldOrder, null);
         var log = new StringBuilder();
-        try
+        var samples = SampleChapters(chapters);
+        foreach (var chapter in samples)
         {
-            await RipTools.RunAsync(ffmpeg,
-                ["-hide_banner", "-nostdin", "-nostats", .. InputArguments(o, preindex: false, sample),
-                    "-t", "20", "-map", "0:v:0", "-vf", "idet", "-an", "-sn", "-f", "null", "-"],
-                ct, onStderr: line => log.AppendLine(line)).ConfigureAwait(false);
+            var (skip, seconds) = SampleSpan(title.ChapterLength(chapter), samples.Count);
+            var filter = skip > 0 ? string.Create(CultureInfo.InvariantCulture, $"trim=start={skip},setpts=PTS-STARTPTS,idet") : "idet";
+            try
+            {
+                await RipTools.RunAsync(ffmpeg,
+                    ["-hide_banner", "-nostdin", "-nostats", .. InputArguments(o, preindex: false, chapter),
+                        "-t", seconds.ToString(CultureInfo.InvariantCulture), "-map", "0:v:0", "-vf", filter, "-an", "-sn", "-f", "null", "-"],
+                    ct, onStderr: line => log.AppendLine(line)).ConfigureAwait(false);
+            }
+            catch (IOException) { } // what the other samples (or the flags) say, then
         }
-        catch (IOException) { } // the flags alone, then
-        return Decide(fieldOrder, ParseIdet(log.ToString()));
+        var counts = ParseIdetCounts(log.ToString());
+        return new ScanReport(Decide(o.Deinterlace, fieldOrder, counts), o.Deinterlace, fieldOrder, counts);
     }
 
     /// <summary>What ffprobe says of a title, for the rip.</summary>
@@ -745,7 +893,7 @@ public static class DvdRipper
         var probe = new StringBuilder();
         await RipTools.RunAsync(ffprobe,
             ["-v", "error", .. InputArguments(o, preindex: false),
-                "-show_entries", "stream=index,id,codec_type,codec_name,channels,field_order,bits_per_raw_sample,display_aspect_ratio:format=duration",
+                "-show_entries", "stream=index,id,codec_type,codec_name,channels,field_order,r_frame_rate,bits_per_raw_sample,display_aspect_ratio:format=duration",
                 "-of", "json"],
             ct, line => probe.AppendLine(line)).ConfigureAwait(false);
         var json = probe.ToString();
@@ -792,13 +940,15 @@ public static class DvdRipper
         }
         var audio = jobs[0].Mode == DvdRipMode.AudioOnly;
         string? folder = null;
+        var madeFolder = false;
         var results = new List<DvdRipResult>();
         try
         {
             if (audio && jobs[0].Folder is null)
             {
-                folder = RipNames.NewFolder(jobs[0].OutputRoot, RipNames.Safe(jobs[0].Name ?? info.Name));
-                Directory.CreateDirectory(folder);
+                // Every title's files in the folder asked for, as it is.
+                folder = jobs[0].OutputRoot;
+                madeFolder = RipNames.Ensure(folder);
                 jobs = jobs.Select(j => j with { Folder = folder }).ToList();
             }
             var total = jobs.Sum(Weight);
@@ -817,15 +967,17 @@ public static class DvdRipper
         catch
         {
             foreach (var r in results)
-            {
-                if (File.Exists(r.Output)) TryDeleteFile(r.Output);
-                else if (Directory.Exists(r.Output) && !string.Equals(r.Output, folder, StringComparison.Ordinal)) TryDelete(r.Output);
-            }
-            if (folder is not null) TryDelete(folder);
+                foreach (var file in r.Files) TryDeleteFile(file);
+            if (folder is not null) RipNames.RemoveIfMadeAndEmpty(folder, madeFolder);
             throw;
         }
-        if (results.Count == 1 && folder is null) return results[0];
-        return new DvdRipResult(folder ?? jobs[0].OutputRoot, results.SelectMany(r => r.Problems).ToList(), results.Sum(r => r.Bytes));
+        if (results.Count == 1 && folder is null)
+            return results[0] with { Picture = results[0].Picture.Select(p => p[(p.IndexOf(": ", StringComparison.Ordinal) + 2)..]).ToList() };
+        return new DvdRipResult(folder ?? jobs[0].OutputRoot, results.SelectMany(r => r.Problems).ToList(), results.Sum(r => r.Bytes))
+        {
+            Picture = results.SelectMany(r => r.Picture).ToList(),
+            Files = results.SelectMany(r => r.Files).ToList(),
+        };
     }
 
     /// <summary>A job's progress as its share of the whole rip.</summary>
@@ -861,34 +1013,44 @@ public static class DvdRipper
             ? null
             : AudioPlan(title, streams, o.AudioTracks);
         var scan = VideoScan.Progressive;
+        ScanReport? report = null;
         if (o.Video != DvdVideo.Copy)
         {
             if (!(await FfmpegEncodersAsync(ffmpeg, ct).ConfigureAwait(false)).Contains(EncoderFor(o.Video)))
                 throw new InvalidOperationException($"this FFmpeg has no {EncoderFor(o.Video)}");
             progress?.Report(new RipProgress("Looking at the picture", 0, 0, 0));
-            var sample = chapters is null ? SampleChapter(title.Chapters) : SampleChapter(chapters);
-            scan = await ScanAsync(ffmpeg, o, sample, ParseFieldOrder(probe.Json), ct).ConfigureAwait(false);
+            report = await ScanAsync(ffmpeg, o, title, chapters ?? Enumerable.Range(1, Math.Max(1, title.Chapters)).ToList(),
+                ParseFieldOrder(probe.Json), ct).ConfigureAwait(false);
+            scan = report.Scan;
         }
         var qtgmc = o.Video != DvdVideo.Copy && o.Deinterlacer == Deinterlacer.Qtgmc && scan != VideoScan.Progressive;
         if (qtgmc && (o.QtgmcRuntime is not { } runtime || !await Qtgmc.AvailableAsync(runtime, ct).ConfigureAwait(false)))
             throw new InvalidOperationException("QTGMC isn't available (its VapourSynth is missing or incomplete)");
         var verb = o.Video == DvdVideo.Copy ? "Writing" : "Encoding";
-        var encoder = o.Video switch
-        {
-            DvdVideo.X264 => qtgmc ? " (QTGMC, x264)" : " (x264)",
-            DvdVideo.X265 => qtgmc ? " (QTGMC, x265)" : " (x265)",
-            _ => "",
-        };
+        var codec = o.Video == DvdVideo.X265 ? "x265" : "x264";
+        var encoder = o.Video == DvdVideo.Copy ? ""
+            : report is { Interlaced: true } ? $" ({(qtgmc ? "QTGMC" : "BWDIF")}, {codec})"
+            : $" ({codec}, not deinterlaced)";
+        var picture = report?.Describe(o.Deinterlacer, o.QtgmcPreset, o.DoubleRate, ParseFrameRate(probe.Json));
+        if (picture is not null) progress?.Report(new RipProgress(char.ToUpperInvariant(picture[0]) + picture[1..], 0, 0, 0));
 
         var name = RipNames.Safe(o.Name ?? info.Name);
         var stem = info.MainTitle?.Number == title.Number ? name : $"{name} - Title {title.Number}";
         var titleTag = o.Name ?? info.Name;
-        Directory.CreateDirectory(o.OutputRoot);
+        var madeRoot = RipNames.Ensure(o.OutputRoot);
         var run = new MkvRun(ffmpeg, o, preindex, lpcm, scan, audio, everything, probe.DisplayAspect, progress);
 
         // What gets written, run by run: (chapters or the whole title, file). Lengths weigh the progress.
         var made = new List<string>();
-        string? madeFolder = null, partsFolder = null;
+        string? partsFolder = null;
+        DvdRipResult Done(string output, long bytes, string logStem)
+        {
+            if (report is null || picture is null) return new DvdRipResult(output, [], bytes) { Files = made.ToList() };
+            var logFile = RipNames.NewFile(o.OutputRoot, logStem, ".log");
+            made.Add(logFile);
+            WriteEncodeLog(logFile, info, o, title, chapters, report, picture, qtgmc);
+            return new DvdRipResult(output, [], bytes) { Picture = [$"Title {title.Number}: " + picture], Files = made.ToList() };
+        }
         try
         {
             if (chapters is null)
@@ -896,7 +1058,7 @@ public static class DvdRipper
                 var output = RipNames.NewFile(o.OutputRoot, stem, ".mkv");
                 made.Add(output);
                 await run.RunAsync(output, null, $"{verb} title {title.Number}{encoder}", duration, (0, 1), titleTag, ct).ConfigureAwait(false);
-                return new DvdRipResult(output, [], new FileInfo(output).Length);
+                return Done(output, new FileInfo(output).Length, Path.GetFileNameWithoutExtension(output));
             }
 
             double Length(ChapterRun r)
@@ -918,19 +1080,18 @@ public static class DvdRipper
 
             if (o.ChapterFiles)
             {
-                madeFolder = RipNames.NewFolder(o.OutputRoot, stem);
-                Directory.CreateDirectory(madeFolder);
+                // A file per chapter, in the folder asked for, as it is.
                 long bytes = 0;
                 for (var i = 0; i < runs.Count; i++)
                 {
                     var c = runs[i].From;
-                    var file = RipNames.NewFile(madeFolder, $"{stem} - Chapter {c:00}", ".mkv");
+                    var file = RipNames.NewFile(o.OutputRoot, $"{stem} - Chapter {c:00}", ".mkv");
                     made.Add(file);
                     await run.RunAsync(file, runs[i], $"{verb} chapter {c} ({i + 1} of {runs.Count}){encoder}", Length(runs[i]), Share(runs[i]),
                         $"{titleTag} - Chapter {c}", ct).ConfigureAwait(false);
                     bytes += new FileInfo(file).Length;
                 }
-                return new DvdRipResult(madeFolder, [], bytes);
+                return Done(o.OutputRoot, bytes, stem);
             }
 
             var joined = RipNames.NewFile(o.OutputRoot, $"{stem} - {ChaptersLabel(chapters)}", ".mkv");
@@ -939,7 +1100,7 @@ public static class DvdRipper
             {
                 await run.RunAsync(joined, runs[0], $"{verb} {ChaptersLabel(chapters).ToLowerInvariant()}{encoder}", Length(runs[0]), (0, 1),
                     titleTag, ct).ConfigureAwait(false);
-                return new DvdRipResult(joined, [], new FileInfo(joined).Length);
+                return Done(joined, new FileInfo(joined).Length, Path.GetFileNameWithoutExtension(joined));
             }
 
             // Chapters apart: each run ripped on its own, then the parts joined as they are.
@@ -966,12 +1127,12 @@ public static class DvdRipper
             await File.WriteAllTextAsync(listFile, list.ToString(), ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(metaFile, JoinedChapters(titleTag, parts), ct).ConfigureAwait(false);
             await RipTools.RunAsync(ffmpeg, JoinArguments(listFile, metaFile, joined, lpcm, audio, o.AudioCodec, o.Downmix), ct).ConfigureAwait(false);
-            return new DvdRipResult(joined, [], new FileInfo(joined).Length);
+            return Done(joined, new FileInfo(joined).Length, Path.GetFileNameWithoutExtension(joined));
         }
         catch
         {
             foreach (var file in made) TryDeleteFile(file);
-            if (madeFolder is not null) TryDelete(madeFolder);
+            RipNames.RemoveIfMadeAndEmpty(o.OutputRoot, madeRoot);
             throw;
         }
         finally
@@ -1193,9 +1354,8 @@ public static class DvdRipper
         var several = plan.Count > 1;
         var disc = o.Name ?? info.Name;
         var name = RipNames.Safe(disc);
-        var ownFolder = o.Folder is null;
-        var folder = o.Folder ?? RipNames.NewFolder(o.OutputRoot, name);
-        Directory.CreateDirectory(folder);
+        var folder = o.Folder ?? o.OutputRoot;
+        var madeFolder = RipNames.Ensure(folder);
         var made = new List<string>();
         string? partsFolder = null;
 
@@ -1276,12 +1436,12 @@ public static class DvdRipper
                     ], ct).ConfigureAwait(false);
                 }
             }
-            return new DvdRipResult(ownFolder ? folder : made.Count == 1 ? made[0] : folder, [], made.Sum(f => new FileInfo(f).Length));
+            return new DvdRipResult(made.Count == 1 ? made[0] : folder, [], made.Sum(f => new FileInfo(f).Length)) { Files = made.ToList() };
         }
         catch
         {
             foreach (var file in made) TryDeleteFile(file);
-            if (ownFolder) TryDelete(folder);
+            RipNames.RemoveIfMadeAndEmpty(folder, madeFolder);
             throw;
         }
         finally

@@ -241,7 +241,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task<IPlayer?> StartDiscEngineAsync(Func<long, IPlayer> factory, long surface)
     {
-        ShowStatus("Starting the disc player…", sticky: true);
+        const string starting = "Starting the disc player…";
+        ShowStatus(starting, sticky: true);
         try
         {
             var engine = await Task.Run(() => factory(surface));
@@ -254,6 +255,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                                       or LibVLCSharp.Shared.VLCException or AggregateException)
         {
             ShowStatus("Disc menus aren't available in this build: playing the disc without them.");
+        }
+        finally
+        {
+            EndStatus(starting);
         }
         return _discPlayer;
     }
@@ -734,6 +739,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsResolving = false;
+            EndStatus("Finding peers and fetching torrent info…");
         }
     }
 
@@ -803,6 +809,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsResolving = false;
+            EndStatus("Fetching the file from MEGA…");
         }
     }
 
@@ -1682,16 +1689,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private CancellationTokenSource? _statusCts;
 
+    /// <summary>How long a message stays on screen (the status line, a rip's result): 5 s.</summary>
+    public const int MessageMilliseconds = 5000;
+
+    /// <summary>Shown for <see cref="MessageMilliseconds"/>; a sticky one ("Finding peers…") until the next.</summary>
     public void ShowStatus(string message, bool sticky = false)
     {
         StatusMessage = message;
         _statusCts?.Cancel();
         if (sticky) return;
-        var cts = _statusCts = new CancellationTokenSource();
-        _ = Task.Delay(4000, cts.Token).ContinueWith(t =>
+        _statusCts = ClearLater(() => { if (StatusMessage == message) StatusMessage = ""; });
+    }
+
+    /// <summary>A sticky status that's still up when what it stood for is over ("Starting the disc player…" after an error) goes.</summary>
+    private void EndStatus(string sticky)
+    {
+        if (StatusMessage == sticky) ShowStatus("");
+    }
+
+    /// <summary>Runs <paramref name="clear"/> on the UI thread after <see cref="MessageMilliseconds"/>, unless cancelled first.</summary>
+    private CancellationTokenSource ClearLater(Action clear)
+    {
+        var cts = new CancellationTokenSource();
+        _ = Task.Delay(MessageMilliseconds, cts.Token).ContinueWith(t =>
         {
-            if (!t.IsCanceled) _ui.Post(() => { if (StatusMessage == message) StatusMessage = ""; });
+            if (!t.IsCanceled) _ui.Post(clear);
         }, TaskScheduler.Default);
+        return cts;
     }
 
     /// <summary>

@@ -96,7 +96,10 @@ public sealed partial class MainViewModel
             var r = await DvdRipper.RipAsync(info, jobs, progress, ct);
             var problems = r.Problems.Count(p => !p.Contains("left out", StringComparison.Ordinal));
             var what = jobs.Count > 1 ? $"Ripped {jobs.Count} titles to {r.Output}" : $"Saved to {r.Output}";
-            return (r.Output, what + (problems == 0 ? "." : $": {problems} file(s) had unreadable parts (see its log)."));
+            what += problems == 0 ? "." : $": {problems} file(s) had unreadable parts (see its log).";
+            // What was done to the picture, said: a rip that quietly wasn't deinterlaced looked like a broken one.
+            if (r.Picture.Count > 0) what += " " + string.Join("; ", r.Picture.Select(p => char.ToUpperInvariant(p[0]) + p[1..])) + ".";
+            return (r.Output, what);
         });
 
     private async Task RunRipAsync(string what, Func<IProgress<RipProgress>, CancellationToken, Task<(string Output, string Summary)>> rip)
@@ -106,13 +109,15 @@ public sealed partial class MainViewModel
         using var cts = _ripCts = new CancellationTokenSource();
         IsRipping = true;
         RipFraction = 0;
-        RipResult = "";
+        SetRipResult("");
+        LastRipFolder = null;
         RipStatus = $"Ripping the {what}…";
+        var eta = new RipEta(System.Diagnostics.Stopwatch.StartNew());
         var progress = new Reporter(p => _ui.Post(() =>
         {
             if (!IsRipping) return;
             RipFraction = p.Fraction;
-            RipStatus = DescribeRip(p);
+            RipStatus = DescribeRip(p, eta.Update(p.Fraction));
         }));
         try
         {
@@ -120,18 +125,18 @@ public sealed partial class MainViewModel
             _ripTask = task;
             var (output, summary) = await task;
             LastRipFolder = output;
-            RipResult = summary;
+            SetRipResult(summary);
             ShowStatus(summary);
         }
         catch (OperationCanceledException)
         {
-            RipResult = "Rip cancelled: nothing was kept.";
+            SetRipResult("Rip cancelled: nothing was kept.");
             ShowStatus(RipResult);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
                                       or ArgumentException or HttpRequestException or DllNotFoundException or EntryPointNotFoundException)
         {
-            RipResult = $"Rip failed: {e.Message}";
+            SetRipResult($"Rip failed: {e.Message}");
             ShowStatus(RipResult);
         }
         catch (Exception e)
@@ -139,7 +144,7 @@ public sealed partial class MainViewModel
             // Unforeseen (flac or ffmpeg that won't start, a reply that isn't JSON…): still said,
             // never a rip that just stops. Its stack goes to crash.log for a report.
             var log = CrashLog.Write(_paths.Logs, e);
-            RipResult = $"Rip failed: {e.Message}";
+            SetRipResult($"Rip failed: {e.Message}");
             ShowStatus(RipResult + (log is null ? "" : CrashLogHint));
         }
         finally
@@ -150,16 +155,60 @@ public sealed partial class MainViewModel
         }
     }
 
-    /// <summary>"Track 3/14 · Copy 42% · 8.1×", "Writing title 1 · 37%".</summary>
-    internal static string DescribeRip(RipProgress p)
+    private CancellationTokenSource? _ripResultCts;
+
+    /// <summary>A rip's result in its window, for <see cref="MessageMilliseconds"/> (Open folder stays).</summary>
+    private void SetRipResult(string message)
+    {
+        RipResult = message;
+        _ripResultCts?.Cancel();
+        if (message.Length > 0) _ripResultCts = ClearLater(() => { if (RipResult == message) RipResult = ""; });
+    }
+
+    /// <summary>"Track 3/14 · Copy 42% · 8.1× · 4 min left", "Writing title 1 · 37% · 12 min left".</summary>
+    internal static string DescribeRip(RipProgress p, TimeSpan? left = null)
     {
         var inv = CultureInfo.InvariantCulture;
         var percent = string.Create(inv, $"{p.Fraction * 100:0}%");
         var speed = p.Speed >= 0.1 ? string.Create(inv, $" · {p.Speed:0.0}×") : "";
+        var remaining = left is { } l ? $" · {Left(l)}" : "";
         // A DVD's encode: its speed against the film's (1.0× takes as long as the film).
-        if (p.Tracks == 0) return $"{p.Stage} · {percent}{speed}";
+        if (p.Tracks == 0) return $"{p.Stage} · {percent}{speed}{remaining}";
         if (p.Track == 0) return p.Stage + "…";
-        return $"Track {p.Track}/{p.Tracks} · {p.Stage} · {percent}{speed}";
+        return $"Track {p.Track}/{p.Tracks} · {p.Stage} · {percent}{speed}{remaining}";
+    }
+
+    /// <summary>"40 s left", "12 min left", "1 h 05 min left".</summary>
+    internal static string Left(TimeSpan t)
+    {
+        if (t.TotalSeconds < 60) return $"{Math.Max(5, (int)Math.Ceiling(t.TotalSeconds / 5) * 5)} s left";
+        var minutes = (int)Math.Ceiling(t.TotalMinutes);
+        return minutes < 60 ? $"{minutes} min left" : $"{minutes / 60} h {minutes % 60:00} min left";
+    }
+
+    /// <summary>
+    /// The time a rip has left, from how long it has taken so far: said once it's 2% through and
+    /// 10 s in, eased so it doesn't jump with every report (a CD's test pass, a slow chapter).
+    /// </summary>
+    internal sealed class RipEta(System.Diagnostics.Stopwatch clock)
+    {
+        private readonly Func<TimeSpan> _elapsed = () => clock.Elapsed;
+        private double? _left;
+        private TimeSpan _at;
+
+        internal RipEta(Func<TimeSpan> elapsed) : this(new System.Diagnostics.Stopwatch()) => _elapsed = elapsed;
+
+        public TimeSpan? Update(double fraction)
+        {
+            var now = _elapsed();
+            if (fraction < 0.02 || fraction >= 1 || now < TimeSpan.FromSeconds(10)) return _left is null ? null : Rest(now);
+            var raw = now.TotalSeconds * (1 - fraction) / fraction;
+            _left = _left is { } before ? 0.8 * Math.Max(0, before - (now - _at).TotalSeconds) + 0.2 * raw : raw;
+            _at = now;
+            return TimeSpan.FromSeconds(_left.Value);
+        }
+
+        private TimeSpan Rest(TimeSpan now) => TimeSpan.FromSeconds(Math.Max(0, _left!.Value - (now - _at).TotalSeconds));
     }
 
     /// <summary>Reports straight away, on whatever thread the rip runs (Progress&lt;T&gt; would need a context).</summary>
