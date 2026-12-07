@@ -752,7 +752,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_torrents.IsStarted) return;
         var config = new TorrentEngineConfig
         {
-            CacheDir = _paths.TorrentCache,
+            CacheDir = TorrentCacheFolder,
             ListenPort = Settings.TorrentListenPort,
             EnableUpnp = Settings.TorrentUpnp,
         };
@@ -1212,27 +1212,63 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else if (args.FirstOrDefault() is { } link) await OpenInputAsync(link);
     }
 
+    /// <summary>A window another one started for files opened in it: its torrents keep a cache folder of their own.</summary>
+    public bool IsExtraWindow { get; init; }
+
+    /// <summary>Starts another window for these files (<see cref="NewWindow.Start"/>); false if it couldn't.</summary>
+    public Func<IReadOnlyList<string>, bool>? StartNewWindow { get; set; }
+
+    /// <summary>Where this window's torrents go: the cache, or a folder of its own in it for an extra window.</summary>
+    internal string TorrentCacheFolder => IsExtraWindow
+        ? Path.Combine(_paths.TorrentCache, "windows", Environment.ProcessId.ToString(CultureInfo.InvariantCulture))
+        : _paths.TorrentCache;
+
+    /// <summary>Whether files handed over now go to a new window (so this one stays where it is).</summary>
+    public bool OpensInNewWindow(IReadOnlyList<string> args) =>
+        Settings.OpenMode == OpenMode.NewWindow && StartNewWindow is not null && !IsIdle
+        && _launchLoaded is not { Task.IsCompleted: false } && args.Any(a => LaunchArgs.IsLocal(a) && !IsSubtitle(a));
+
     /// <summary>
-    /// Files opened while the app runs (from the file manager; <see cref="SingleInstance"/>): they
-    /// join the queue, after what plays and what's queued. Nothing playing, a disc (its engine has
-    /// no queue) or a torrent (its own list of files): they play instead. A link can't wait in the
-    /// queue, so it plays straight away.
+    /// Files opened while the app runs (from the file manager; <see cref="SingleInstance"/>), a
+    /// selection at a time (<see cref="HandOverBatch"/>). With something playing, Settings →
+    /// Playback decides (<see cref="OpenMode"/>): they play instead (the first, the rest queued
+    /// behind it), in a new window, or join the queue when they're from the playing file's folder.
+    /// Nothing playing, a disc or a torrent: they play here. A link plays straight away.
     /// </summary>
     public async Task QueueArgumentsAsync(IReadOnlyList<string> args)
     {
         if (args.Count == 0) return; // started again with nothing: the window just comes forward
         // Copies started together (Explorer starts one per file): the first copy's own file is
         // still opening, and the others' join its queue rather than take its place.
+        var sameSelection = false;
         if (_launchLoaded is { Task.IsCompleted: false } loading)
         {
             await _launch;
             await Task.WhenAny(loading.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+            sameSelection = true;
         }
         var local = args.Where(LaunchArgs.IsLocal).ToList();
         if (local.Count == 0 || IsIdle || _player is null || IsDiscMode || IsTorrent)
         {
             await OpenArgumentsAsync(args);
             return;
+        }
+        // Subtitles on their own join the video playing, whatever the choice.
+        if (!sameSelection && !local.All(IsSubtitle))
+        {
+            switch (Settings.OpenMode)
+            {
+                case OpenMode.NewWindow when StartNewWindow is { } start:
+                    if (start(local)) return;
+                    ShowStatus("Couldn't open a new window: playing it here");
+                    await OpenArgumentsAsync(args);
+                    return;
+                case OpenMode.QueueSameFolder when InPlayingFolder(local):
+                    break; // joins the queue, below
+                default:
+                    await OpenArgumentsAsync(args);
+                    return;
+            }
         }
         var added = 0;
         foreach (var path in local)
@@ -1251,6 +1287,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         if (added > 0) ShowStatus(added == 1 ? "Added to the queue: it plays after this" : $"Added {added} files to the queue");
         else if (local.Count > 0 && !local.All(IsSubtitle)) ShowStatus("Nothing there can join the queue (a disc or a cue sheet plays on its own)");
+    }
+
+    /// <summary>Every one of them in the folder of the file playing (a folder: that folder itself).</summary>
+    private bool InPlayingFolder(IReadOnlyList<string> paths)
+    {
+        if (_player?.State.Path is not { } playing || !LaunchArgs.IsLocal(playing) || Path.GetDirectoryName(playing) is not { } folder) return false;
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string Trim(string p) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p));
+        return paths.All(p => string.Equals(Trim(Directory.Exists(p) ? p : Path.GetDirectoryName(p) ?? ""), Trim(folder), comparison));
     }
 
     private static readonly HashSet<string> SidecarExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -1800,6 +1845,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (AggregateException) { }
     }
 
+    private static bool IsRunning(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
+    }
+
     /// <summary>How long closing waits for mpv and the torrent engine to stop, at most.</summary>
     internal static readonly TimeSpan ShutdownLimit = TimeSpan.FromSeconds(8);
 
@@ -1809,16 +1864,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     internal Task ClearTorrentCache()
     {
-        if (!Directory.Exists(_paths.TorrentCache)) return Task.CompletedTask;
+        var cache = TorrentCacheFolder;
+        if (!Directory.Exists(cache)) return Task.CompletedTask;
         var aside = new List<FileSystemInfo>();
-        foreach (var entry in new DirectoryInfo(_paths.TorrentCache).EnumerateFileSystemInfos())
+        foreach (var entry in new DirectoryInfo(cache).EnumerateFileSystemInfos())
         {
+            if (!IsExtraWindow && entry is DirectoryInfo { Name: "windows" } windows)
+            {
+                // Other windows' caches: only those of windows that are gone.
+                foreach (var other in windows.EnumerateDirectories())
+                    if (!int.TryParse(other.Name, CultureInfo.InvariantCulture, out var pid) || !IsRunning(pid)) aside.Add(other);
+                continue;
+            }
             if (entry.Name.StartsWith(".deleting-", StringComparison.Ordinal))
             {
                 aside.Add(entry);
                 continue;
             }
-            var target = Path.Combine(_paths.TorrentCache, $".deleting-{entry.Name}-{Guid.NewGuid():N}");
+            var target = Path.Combine(cache, $".deleting-{entry.Name}-{Guid.NewGuid():N}");
             try
             {
                 if (entry is DirectoryInfo d) d.MoveTo(target);

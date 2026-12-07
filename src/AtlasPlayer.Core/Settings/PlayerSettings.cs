@@ -13,6 +13,18 @@ public enum HdrMode
     Passthrough,
 }
 
+/// <summary>What opening a file (from the file manager) does while Atlas Player plays something.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<OpenMode>))]
+public enum OpenMode
+{
+    /// <summary>It plays instead of what's playing; several opened together play one after the other.</summary>
+    Replace,
+    /// <summary>It plays in a window of its own, even the file already playing.</summary>
+    NewWindow,
+    /// <summary>From the folder of what's playing, it joins the queue; from anywhere else, it plays instead.</summary>
+    QueueSameFolder,
+}
+
 /// <summary>The rendering pipeline actually in use.</summary>
 public enum RenderProfile
 {
@@ -219,6 +231,8 @@ public sealed class PlayerSettings
     public int LongSeekSeconds { get; set; } = 60;
     /// <summary>Reopening a local file offers to carry on where it was left (a toast with a Resume button).</summary>
     public bool ResumePlayback { get; set; } = true;
+    /// <summary>What a file opened while something plays does (<see cref="Settings.OpenMode"/>).</summary>
+    public OpenMode OpenMode { get; set; } = OpenMode.Replace;
 
     // Torrents
     public int TorrentMetadataTimeoutSeconds { get; set; } = 90;
@@ -281,6 +295,7 @@ public sealed class PlayerSettings
         SettingsVersion = CurrentVersion;
         if (!ToneMappingCurves.Contains(ToneMapping)) ToneMapping = "mobius";
         HdrContrastRecovery = Math.Clamp(HdrContrastRecovery, 0, 2);
+        if (!Enum.IsDefined(OpenMode)) OpenMode = OpenMode.Replace;
         Volume = Math.Clamp(Volume, 0, 150);
         NormalizeTargetDb = double.IsFinite(NormalizeTargetDb) ? Math.Clamp(Math.Round(NormalizeTargetDb, 1), MinNormalizeDb, 0) : DefaultNormalizeDb;
         if (AudioPassthrough) DownmixToStereo = false;

@@ -48,7 +48,11 @@ public partial class App : Application
             var vm = new MainViewModel(settings, store, paths,
                 wid => new PlayerService(settings, paths, wid, ExtraOptions(settings, paths)),
                 new TorrentService(), new AvaloniaDispatcher(),
-                discPlayerFactory: wid => new VlcDiscPlayer(settings, paths, wid));
+                discPlayerFactory: wid => new VlcDiscPlayer(settings, paths, wid))
+            {
+                IsExtraWindow = Program.IsExtraWindow,
+                StartNewWindow = NewWindow.Start,
+            };
 
             CatchStrayErrors(vm, paths);
 
@@ -65,12 +69,14 @@ public partial class App : Application
             };
             desktop.MainWindow = window;
 
-            // One window: files opened while it runs join its queue (Program listens for them).
-            HandOvers.Attach(args => Dispatcher.UIThread.Post(() =>
+            // One window: files opened while it runs come to it (Program listens for them), a
+            // selection's files together; what they do there is Settings → Playback's choice.
+            var batch = new HandOverBatch(args => Dispatcher.UIThread.Post(() =>
             {
                 vm.Forget(vm.QueueArgumentsAsync(args));
-                BringForward(window);
+                if (!vm.OpensInNewWindow(args)) BringForward(window);
             }));
+            HandOvers.Attach(batch.Add);
 
             if (desktop.Args is { Length: > 0 } launch) vm.Forget(vm.LaunchAsync(LaunchArgs.Normalize(launch)));
         }

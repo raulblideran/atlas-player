@@ -36,10 +36,9 @@ public class LaunchTests
         Assert.Contains(r.Torrents.Calls, c => c.StartsWith("Add magnet:"));
     }
 
-    [Fact]
-    public async Task Files_opened_while_something_plays_join_the_queue()
+    /// <summary>playing.mkv plays; Album/ holds 01 One.flac, 02 Two.flac and a rip log; next.mkv sits beside playing.mkv.</summary>
+    private static async Task<(string Playing, string Folder, string Next)> SomethingPlays(Rig r)
     {
-        using var r = new Rig();
         var playing = r.MediaFile("playing.mkv");
         await r.Vm.OpenArgumentsAsync([playing]);
         ResumeTests.Playing(r, playing, 10);
@@ -50,11 +49,83 @@ public class LaunchTests
         File.WriteAllText(Path.Combine(folder, "rip.log"), "");
         var next = r.MediaFile("next.mkv");
         r.Player.Calls.Clear();
+        return (playing, folder, next);
+    }
 
+    private static IEnumerable<string> Loads(Rig r) => r.Player.Calls.Where(x => x.StartsWith("Open") || x.StartsWith("Append"));
+
+    [Fact]
+    public async Task By_default_files_opened_while_something_plays_play_instead()
+    {
+        using var r = new Rig();
+        var (_, folder, next) = await SomethingPlays(r);
         await r.Vm.QueueArgumentsAsync([next, folder]);
-        Assert.Equal([$"Append {next}", $"Append {Path.Combine(folder, "01 One.flac")}", $"Append {Path.Combine(folder, "02 Two.flac")}"],
-            r.Player.Calls);
-        Assert.Equal("Added 3 files to the queue", r.Vm.StatusMessage);
+        // The selection replaces what played: its first file, the rest queued behind it.
+        Assert.Equal([$"Open {next}", $"Append {Path.Combine(folder, "01 One.flac")}", $"Append {Path.Combine(folder, "02 Two.flac")}"], Loads(r));
+    }
+
+    [Fact]
+    public async Task Queued_if_from_the_same_folder_else_played_instead()
+    {
+        using var r = new Rig(new Core.Settings.PlayerSettings { OpenMode = Core.Settings.OpenMode.QueueSameFolder });
+        var (_, folder, next) = await SomethingPlays(r);
+        await r.Vm.QueueArgumentsAsync([next]); // beside the one playing
+        Assert.Equal([$"Append {next}"], Loads(r));
+        Assert.Equal("Added to the queue: it plays after this", r.Vm.StatusMessage);
+        r.Player.Calls.Clear();
+        var one = Path.Combine(folder, "01 One.flac");
+        await r.Vm.QueueArgumentsAsync([one]); // from another folder
+        Assert.Equal([$"Open {one}"], Loads(r));
+    }
+
+    [Fact]
+    public async Task A_new_window_for_each_selection_even_the_file_playing()
+    {
+        var r = new Rig(new Core.Settings.PlayerSettings { OpenMode = Core.Settings.OpenMode.NewWindow });
+        try
+        {
+            var started = new List<IReadOnlyList<string>>();
+            r.Vm.StartNewWindow = args => { started.Add(args); return true; };
+            var (playing, _, next) = await SomethingPlays(r);
+            Assert.True(r.Vm.OpensInNewWindow([playing]));
+            await r.Vm.QueueArgumentsAsync([playing]);
+            await r.Vm.QueueArgumentsAsync([next, playing]);
+            Assert.Equal([[playing], [next, playing]], started);
+            Assert.Empty(Loads(r)); // this window plays on
+            // Subtitles still join the video playing here.
+            Assert.False(r.Vm.OpensInNewWindow([r.MediaFile("playing.srt")]));
+        }
+        finally { r.Dispose(); }
+    }
+
+    [Fact]
+    public void A_new_window_is_this_app_started_again_with_the_flag()
+    {
+        var exe = NewWindow.StartInfo(["/m/a.mkv"], "/app/bin/AtlasPlayer", "/app/bin/AtlasPlayer.dll");
+        Assert.Equal("/app/bin/AtlasPlayer", exe.FileName);
+        Assert.Equal([NewWindow.Flag, "/m/a.mkv"], exe.ArgumentList);
+        var dev = NewWindow.StartInfo(["/m/a.mkv"], "/usr/bin/dotnet", "/src/AtlasPlayer.dll");
+        Assert.Equal(["/src/AtlasPlayer.dll", NewWindow.Flag, "/m/a.mkv"], dev.ArgumentList);
+        Assert.True(NewWindow.Asked([NewWindow.Flag, "/m/a.mkv"], out var rest));
+        Assert.Equal(["/m/a.mkv"], rest);
+        Assert.False(NewWindow.Asked(["/m/a.mkv"], out _));
+    }
+
+    [Fact]
+    public async Task Hand_overs_that_come_together_are_one_selection()
+    {
+        var got = new List<IReadOnlyList<string>>();
+        using var batch = new HandOverBatch(args => { lock (got) got.Add(args); }, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(1));
+        // Explorer's copies, one file each, a few tens of milliseconds apart.
+        batch.Add(["a.mkv"]);
+        await Task.Delay(40);
+        batch.Add(["b.mkv"]);
+        await Task.Delay(40);
+        batch.Add(["c.mkv"]);
+        await Task.Delay(400);
+        batch.Add(["later.mkv"]); // opened on its own, later
+        await Task.Delay(400);
+        lock (got) Assert.Equal([["a.mkv", "b.mkv", "c.mkv"], ["later.mkv"]], got);
     }
 
     [Fact]

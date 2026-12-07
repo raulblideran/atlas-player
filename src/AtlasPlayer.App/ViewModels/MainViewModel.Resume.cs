@@ -1,4 +1,5 @@
 using AtlasPlayer.Core.Playback;
+using AtlasPlayer.Core.Settings;
 
 namespace AtlasPlayer.App.ViewModels;
 
@@ -27,6 +28,20 @@ public sealed partial class MainViewModel
             Settings.ResumePlayback = value;
             OnPropertyChanged();
             if (!value) ClearToastAction(); // an offer on screen goes with it
+            SaveSettings();
+        }
+    }
+
+    /// <summary>What opening a file does while something plays: 0 plays it instead, 1 a new window, 2 queues it if it's from the same folder.</summary>
+    public int OpenModeIndex
+    {
+        get => (int)Settings.OpenMode;
+        set
+        {
+            var mode = (OpenMode)Math.Clamp(value, 0, 2);
+            if (Settings.OpenMode == mode) return;
+            Settings.OpenMode = mode;
+            OnPropertyChanged();
             SaveSettings();
         }
     }

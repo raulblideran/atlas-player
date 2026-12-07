@@ -187,6 +187,13 @@ public class ResumeTests
         toggle.IsChecked = false;
         Dispatcher.UIThread.RunJobs();
         Assert.False(r.Settings.ResumePlayback);
+        // What a file opened while something plays does: plays instead, by default.
+        var open = w.FindControl<ComboBox>("OpenMode")!;
+        Assert.Equal(0, open.SelectedIndex);
+        open.SelectedIndex = 2;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(Core.Settings.OpenMode.QueueSameFolder, r.Settings.OpenMode);
+        Assert.Contains("\"openMode\": \"QueueSameFolder\"", File.ReadAllText(r.Paths.SettingsFile));
         w.Close();
     }
 }

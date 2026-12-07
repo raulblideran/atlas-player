@@ -85,6 +85,20 @@
           <StackPanel Margin="28,24,28,28" MaxWidth="720" HorizontalAlignment="Left">
             <TextBlock Classes="page" Text="Playback" />
 
+            <TextBlock Classes="group" Text="Opening files" />
+            <Border Classes="rows">
+              <StackPanel>
+                <c:SettingRow Title="A file opened while something plays"
+                              Description="From the file manager or another app. Queued if from the same folder: a file from the folder of the one playing joins the queue, any other plays instead. Several files opened together stay together: the first plays, the others queue behind it.">
+                  <ComboBox x:Name="OpenMode" SelectedIndex="{Binding OpenModeIndex}" Width="300">
+                    <ComboBoxItem Content="Plays instead (default)" />
+                    <ComboBoxItem Content="Opens in a new window" />
+                    <ComboBoxItem Content="Queued if from the same folder" />
+                  </ComboBox>
+                </c:SettingRow>
+              </StackPanel>
+            </Border>
+
             <TextBlock Classes="group" Text="Resuming" />
             <Border Classes="rows">
               <StackPanel>
