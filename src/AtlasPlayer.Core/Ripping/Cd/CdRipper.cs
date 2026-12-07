@@ -18,6 +18,9 @@ public sealed record CdDisc(
     /// taken by itself: a two-track test image came up as somebody's single.
     /// </summary>
     public AlbumTags DefaultTags => Releases.FirstOrDefault(r => r.ExactDisc) ?? AlbumTags.Placeholder(Toc, CdText);
+
+    /// <summary>The CUETools database's rips of this disc; null when it wasn't asked (offline, or it didn't answer).</summary>
+    public IReadOnlyList<CtdbEntry>? Ctdb { get; init; }
 }
 
 public sealed record CdRipOptions
@@ -47,13 +50,19 @@ public sealed record CdRipOptions
 /// <summary>Where the read offset correction came from, as the log says it.</summary>
 public enum OffsetSource { Manual, DriveList, Detected, Unknown }
 
-public sealed record CdTrackResult(TrackTags Tags, string File, int Sectors, int Pregap, TrackRead Read, AccurateRipResult AccurateRip);
+public sealed record CdTrackResult(TrackTags Tags, string File, int Sectors, int Pregap, TrackRead Read, AccurateRipResult AccurateRip)
+{
+    /// <summary>The track against the CUETools database (CTDB).</summary>
+    public CtdbTrackResult Ctdb { get; init; } = CtdbTrackResult.NotChecked;
+}
 
 /// <param name="CuePath">Null when no cue sheet was asked for (by default, a rip of some of the tracks).</param>
 public sealed record CdRipResult(string Folder, IReadOnlyList<CdTrackResult> Tracks, string LogPath, string? CuePath, int Score,
     int Offset, OffsetSource OffsetSource, bool GapsDetected)
 {
     public bool AllAccurate => Tracks.All(t => t.AccurateRip.Accurate);
+    /// <summary>The rip against the CUETools database; null when it couldn't be asked.</summary>
+    public CtdbResult? Ctdb { get; init; }
     public bool AllOk => Tracks.All(t => t.Read.Ok);
 }
 
@@ -82,6 +91,7 @@ public sealed class CdRipper(HttpClient http, string cacheFolder)
         if (toc.AudioTrackCount == 0) throw new InvalidDataException("this disc has no audio tracks");
         IReadOnlyList<AlbumTags> releases = [];
         IReadOnlyList<AccurateRipPressing> pressings = [];
+        IReadOnlyList<CtdbEntry>? ctdb = null;
         IReadOnlyDictionary<string, int> offsets = new Dictionary<string, int>();
         if (online)
         {
@@ -94,12 +104,24 @@ public sealed class CdRipper(HttpClient http, string cacheFolder)
             var mb = Try(() => CdMetadata.LookupAsync(http, toc, ct), releases);
             var ar = Try(() => AccurateRip.FetchAsync(http, toc, ct), pressings);
             var list = Try(() => DriveOffsets.LoadAsync(http, Path.Combine(cacheFolder, "DriveOffsets.bin"), ct), offsets);
+            var cuetools = Try<IReadOnlyList<CtdbEntry>?>(async () => await Ctdb.LookupAsync(http, toc, ct).ConfigureAwait(false), null);
             releases = await mb.ConfigureAwait(false);
             pressings = await ar.ConfigureAwait(false);
             offsets = await list.ConfigureAwait(false);
+            ctdb = await cuetools.ConfigureAwait(false);
         }
         return new CdDisc(toc, drive.Identity, drive.Features, text, mcn, releases, pressings,
-            DriveOffsets.Find(offsets, drive.Identity.Vendor, drive.Identity.Product), DriveOffsets.Counts(offsets));
+            DriveOffsets.Find(offsets, drive.Identity.Vendor, drive.Identity.Product), DriveOffsets.Counts(offsets)) { Ctdb = ctdb };
+    }
+
+    /// <summary>The tracks ripped against the CUETools database's rips of the disc (none: nothing is read).</summary>
+    internal static CtdbResult CheckCtdb(CdToc toc, IReadOnlyList<CtdbEntry> entries, IReadOnlyList<CdTrackResult> results, string? flac,
+        CancellationToken ct)
+    {
+        if (entries.Count == 0)
+            return Ctdb.Verify([], new Ctdb.Checksums(null, new Dictionary<int, uint[]>(), 0, new Dictionary<int, int>()), toc);
+        var audio = results.ToDictionary(r => r.Tags.Number, r => (Func<Stream>)(() => RipAudio.OpenPcm(r.File, flac, RipTools.Find("ffmpeg"))));
+        return Ctdb.Verify(entries, Ctdb.Compute(toc, audio, ct), toc);
     }
 
     public async Task<CdRipResult> RipAsync(ICdDrive drive, CdDisc disc, CdRipOptions o, IProgress<RipProgress>? progress = null,
@@ -187,6 +209,15 @@ public sealed class CdRipper(HttpClient http, string cacheFolder)
             progress?.Report(new RipProgress("Encoding", picked.Count, picked.Count, 1));
             await Task.WhenAll(encodes).ConfigureAwait(false);
 
+            // The CUETools database: the files as written, read once more (a whole disc's in a few seconds).
+            CtdbResult? ctdb = null;
+            if (disc.Ctdb is { } entries)
+            {
+                progress?.Report(new RipProgress("Checking with the CUETools database", picked.Count, picked.Count, 1));
+                ctdb = await Task.Run(() => CheckCtdb(toc, entries, results, o.Flac, ct), ct).ConfigureAwait(false);
+                results = results.Select(r => r with { Ctdb = ctdb.Tracks[audio.FindIndex(t => t.Number == r.Tags.Number)] }).ToList();
+            }
+
             var baseName = RipNames.Safe($"{tags.AlbumArtist} - {tags.Album}");
             string? cuePath = null;
             if (o.CueFor(whole))
@@ -199,11 +230,11 @@ public sealed class CdRipper(HttpClient http, string cacheFolder)
                 await File.WriteAllTextAsync(cuePath, cue, new System.Text.UTF8Encoding(true), ct).ConfigureAwait(false);
             }
 
-            var log = new RipLog(disc, tags, o, results, offset, source, gaps, DateTime.Now);
+            var log = new RipLog(disc, tags, o, results, offset, source, gaps, DateTime.Now, ctdb);
             var logPath = RipNames.NewFile(folder, baseName, ".log");
             written.Add(logPath);
             await File.WriteAllTextAsync(logPath, log.Text, new System.Text.UTF8Encoding(true), ct).ConfigureAwait(false);
-            return new CdRipResult(folder, results, logPath, cuePath, log.Score, offset, source, gaps is not null);
+            return new CdRipResult(folder, results, logPath, cuePath, log.Score, offset, source, gaps is not null) { Ctdb = ctdb };
         }
         catch
         {

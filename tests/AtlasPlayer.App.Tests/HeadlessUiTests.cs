@@ -311,7 +311,7 @@ public class HeadlessUiTests
         r.Vm.IsIdle = false;
         var bar = new ControlsBar { DataContext = r.Vm, Width = 1280 };
         bar.Show();
-        Assert.Equal(["Open file", "Open folder", "Open Disc", "Rip Disc…", "Screenshots folder"], MenuHeaders(bar.FindControl<Button>("OpenMenuButton")!));
+        Assert.Equal(["Open file", "Open folder", "Open Disc", "Rip Disc…", "Verify a CD rip…", "Screenshots folder"], MenuHeaders(bar.FindControl<Button>("OpenMenuButton")!));
         var download = bar.FindControl<Button>("DownloadVideoButton")!;
         Assert.StartsWith("Download Video", ToolTip.GetTip(download) as string);
         Assert.Same(r.Vm.OpenDownloaderCommand, download.Command);

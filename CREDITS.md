@@ -107,11 +107,13 @@ only contacts them when you rip a disc or open a link.
 | [MusicBrainz](https://musicbrainz.org) | A CD's album, artist and track names, from its disc ID | MetaBrainz Foundation and its community of editors (core data CC0) |
 | [Cover Art Archive](https://coverartarchive.org) | The album cover for a ripped CD | MetaBrainz Foundation with the Internet Archive |
 | [AccurateRip](http://www.accuraterip.com) | Whether a rip matches other people's rips of the same disc | Illustrate (Spoon), makers of dBpoweramp |
+| [CUETools database (CTDB)](http://db.cuetools.net) | The same, a second opinion: other rips' CRCs of the whole disc and of each track (verify only; its repair data is never fetched) | Grigory Chudov |
 | YouTube and other video sites | Videos you choose to play or download, through yt-dlp | Their owners |
 | [MEGA](https://mega.nz) | Files you choose to play from MEGA links | MEGA Limited |
 
-The way AccurateRip's disc IDs are computed follows [CUETools](http://cue.tools)' open-source
-implementation (Grigory Chudov). The FreeDB/CDDB disc ID follows the long-documented FreeDB
+The way AccurateRip's disc IDs and the CUETools database's TOC and CRCs are computed follows
+[CUETools](http://cue.tools)' open-source implementation (Grigory Chudov, GPL); Atlas Player's
+code is its own, written from how CUETools does it. The FreeDB/CDDB disc ID follows the long-documented FreeDB
 algorithm. Rip logs follow the layout of Exact Audio Copy's (by Andre Wiethoff), so they are
 easy to read for anyone used to it. They say they are Atlas Player's, and never pass themselves
 off as EAC, XLD or whipper logs.

@@ -84,7 +84,30 @@ public class RipDialogTests
         Assert.Equal(folder, r.Vm.LastRipFolder);
         Assert.True(File.Exists(Path.Combine(folder, "02 - Two (Remix).wav")));
         Assert.Contains("6 (set by hand)", File.ReadAllText(Path.Combine(folder, "Test Artist - Test Album.log")));
+        // Each track's result, under the rip: offline, neither database was asked.
+        Assert.True(r.Vm.HasRipOutcomes);
+        Assert.Equal(["One", "Two (Remix)", "Three"], r.Vm.RipOutcomes.Select(o => o.Name));
+        Assert.All(r.Vm.RipOutcomes, o => Assert.Equal(RipTrackState.Unknown, o.State));
+        Assert.Equal("CTDB: not asked", r.Vm.RipOutcomes[0].Ctdb);
+
+        // The same files checked later, from the folder (Verify a CD rip…): the TOC from the rip's log.
+        await r.Vm.VerifyRipAsync(folder, online: false);
+        Assert.StartsWith($"Checked 3 tracks in {folder}: AccurateRip and the CUETools database couldn't be reached", r.Vm.RipResult);
+        Assert.Equal(3, r.Vm.RipOutcomes.Count);
+        Assert.Equal("Rip checked: My rips", r.Vm.RipOutcomesTitle);
         vm.Dispose();
+    }
+
+    [Fact]
+    public void A_tracks_result_says_both_databases()
+    {
+        var ar = new Core.Ripping.Cd.AccurateRipResult(2, 12, 14, true);
+        var good = MainViewModel.Outcome(1, "Jam", ar, true, new Core.Ripping.Cd.CtdbTrackResult(6683, 6712));
+        Assert.Equal(("AccurateRip ✓ 12", "CTDB ✓ 6683/6712", RipTrackState.Accurate, "✓"), (good.AccurateRip, good.Ctdb, good.State, good.Mark));
+        var bad = MainViewModel.Outcome(2, "Jam", Core.Ripping.Cd.AccurateRipResult.NotInDatabase, true, new Core.Ripping.Cd.CtdbTrackResult(0, 6712));
+        Assert.Equal(("AccurateRip: not in database", "CTDB ✗ 0/6712", RipTrackState.NotAccurate), (bad.AccurateRip, bad.Ctdb, bad.State));
+        Assert.Equal("; CTDB: the whole disc matches 6596 of 6712 rips",
+            MainViewModel.CtdbSummary(new Core.Ripping.Cd.CtdbResult(true, 6712, 6596, 1225, [])));
     }
 
     [Fact]

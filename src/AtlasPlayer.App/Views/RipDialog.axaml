@@ -38,6 +38,30 @@
         </StackPanel>
         <TextBlock x:Name="RipResult" Text="{Binding Main.RipResult}" FontSize="12" TextWrapping="Wrap"
                    IsVisible="{Binding Main.RipResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <!-- Each track of the last CD rip (or rip checked): accurate or not, by AccurateRip and the CUETools database. -->
+        <StackPanel x:Name="RipOutcomes" Spacing="4" IsVisible="{Binding Main.HasRipOutcomes}">
+          <TextBlock Classes="group" Text="{Binding Main.RipOutcomesTitle}" />
+          <Border Classes="rows">
+            <ScrollViewer MaxHeight="200">
+              <ItemsControl ItemsSource="{Binding Main.RipOutcomes}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:RipTrackOutcome">
+                    <Grid ColumnDefinitions="22,28,*,Auto" ColumnSpacing="6" Margin="10,3">
+                      <TextBlock Classes="rip-mark" Classes.accurate="{Binding IsAccurate}" Classes.inaccurate="{Binding IsNotAccurate}"
+                                 Text="{Binding Mark}" FontWeight="Bold" />
+                      <TextBlock Grid.Column="1" Classes="muted" Text="{Binding NumberText}" />
+                      <TextBlock Grid.Column="2" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                      <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="14">
+                        <TextBlock Classes="muted" FontSize="12" Text="{Binding AccurateRip}" />
+                        <TextBlock Classes="muted" FontSize="12" Text="{Binding Ctdb}" />
+                      </StackPanel>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Border>
+        </StackPanel>
 
         <Grid ColumnDefinitions="Auto,*,Auto">
           <Button Classes="ghost" Content="Open folder" Command="{Binding Main.OpenRipFolderCommand}"
@@ -104,6 +128,13 @@
             </Button>
           </Grid>
           <TextBlock Classes="muted" FontSize="12" Text="No CD or DVD drive found: open a DVD folder or image instead." IsVisible="{Binding !HasDrives}" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock Classes="note" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Text="Ripped a CD before, here or with another ripper? Check its files against AccurateRip and the CUETools database." />
+            <Button x:Name="VerifyRipButton" Grid.Column="1" Classes="ghost" Content="Verify a CD rip…" Click="OnVerifyRip"
+                    IsEnabled="{Binding !Main.IsRipping}"
+                    ToolTip.Tip="A folder with a file per track (FLAC, WAV…), with its log or cue sheet if it has one" />
+          </Grid>
           <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" />
           <TextBlock Text="{Binding Message}" Classes="status" TextWrapping="Wrap"
                      IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

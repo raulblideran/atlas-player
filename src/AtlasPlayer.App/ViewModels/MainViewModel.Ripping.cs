@@ -69,6 +69,7 @@ public sealed partial class MainViewModel
             try
             {
                 var r = await CdRipper.RipAsync(drive, disc, options, progress, ct);
+                var outcomes = r.Tracks.Select(t => Outcome(t.Tags.Number, t.Tags.Title, t.AccurateRip, true, t.Ctdb)).ToList();
                 var accurate = disc.AccurateRip.Count == 0 ? "not in AccurateRip"
                     : r.AllAccurate ? "all accurately ripped (AccurateRip)"
                     : $"{r.Tracks.Count(t => t.AccurateRip.Accurate)} of {r.Tracks.Count} accurately ripped";
@@ -79,7 +80,8 @@ public sealed partial class MainViewModel
                     : $"{r.Tracks.Count} of {all} tracks";
                 var verdict = r.Tracks.Count == 1 && disc.AccurateRip.Count > 0
                     ? (r.AllAccurate ? "accurately ripped (AccurateRip)" : "not verified as accurate") : accurate;
-                return (r.Folder, $"Ripped {count} to {r.Folder}: {verdict}{errors}. Log score {r.Score}%.");
+                return new RipDone(r.Folder, $"Ripped {count} to {r.Folder}: {verdict}{errors}{CtdbSummary(r.Ctdb)}. Log score {r.Score}%.",
+                    outcomes, "Tracks ripped");
             }
             finally
             {
@@ -94,15 +96,89 @@ public sealed partial class MainViewModel
         RunRipAsync("DVD", async (progress, ct) =>
         {
             var r = await DvdRipper.RipAsync(info, jobs, progress, ct);
+            
             var problems = r.Problems.Count(p => !p.Contains("left out", StringComparison.Ordinal));
             var what = jobs.Count > 1 ? $"Ripped {jobs.Count} titles to {r.Output}" : $"Saved to {r.Output}";
             what += problems == 0 ? "." : $": {problems} file(s) had unreadable parts (see its log).";
             // What was done to the picture, said: a rip that quietly wasn't deinterlaced looked like a broken one.
             if (r.Picture.Count > 0) what += " " + string.Join("; ", r.Picture.Select(p => char.ToUpperInvariant(p[0]) + p[1..])) + ".";
-            return (r.Output, what);
+            return new RipDone(r.Output, what);
         });
 
-    private async Task RunRipAsync(string what, Func<IProgress<RipProgress>, CancellationToken, Task<(string Output, string Summary)>> rip)
+    /// <summary>"Verify a CD rip…": a folder of a rip's files, against AccurateRip and the CUETools database.</summary>
+    [RelayCommand]
+    private async Task VerifyRip()
+    {
+        if (Dialogs is null || IsRipping || await Dialogs.PickFolderAsync() is not { } folder) return;
+        Forget(VerifyRipAsync(folder));
+        await Dialogs.ShowRipperAsync(null); // where its progress and results show
+    }
+
+    /// <param name="online">Off (tests): the databases aren't asked.</param>
+    public Task VerifyRipAsync(string folder, bool online = true) =>
+        RunRipAsync("rip", async (progress, ct) =>
+        {
+            var r = await CdRipVerifier.VerifyAsync(folder, online ? RipHttp : null, FlacEncoder.Find(), RipTools.Find("ffmpeg"), progress, ct);
+            var outcomes = r.Tracks.Select(t => Outcome(t.Number, Path.GetFileNameWithoutExtension(t.File), t.AccurateRip, r.AccurateRipAsked, t.Ctdb))
+                .ToList();
+            var accurate = outcomes.Count(o => o.State == RipTrackState.Accurate);
+            var toc = r.TocSource switch
+            {
+                TocSource.Log => "",
+                TocSource.CueSheet => " (the disc's layout from the cue sheet)",
+                _ => " (no log or cue sheet: the disc's layout guessed from the files)",
+            };
+            var verdict = accurate == outcomes.Count ? "all accurate" : $"{accurate} of {outcomes.Count} accurate";
+            if (!r.AccurateRipAsked && !r.Ctdb.Checked) verdict = "AccurateRip and the CUETools database couldn't be reached";
+            else if (!r.InAccurateRip && !r.Ctdb.Found) verdict = "the disc is in neither AccurateRip nor the CUETools database";
+            return new RipDone(folder, $"Checked {outcomes.Count} tracks in {folder}{toc}: {verdict}{CtdbSummary(r.Ctdb)}.", outcomes,
+                $"Rip checked: {Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}");
+        }, starting: "Checking the rip…", cancelled: "Check cancelled.");
+
+    /// <summary>"; CTDB: the whole disc matches 6596 of 6712 rips", or nothing when it wasn't asked.</summary>
+    internal static string CtdbSummary(CtdbResult? r) => r switch
+    {
+        null or { Checked: false } => "",
+        { Found: false } => "; not in the CUETools database",
+        { DiscConfidence: > 0 } => $"; CTDB: the whole disc matches {r.DiscConfidence} of {r.Total} rips",
+        _ when r.Tracks.All(t => t.Accurate || !t.Checked) => "; CTDB: every track matches",
+        _ => $"; CTDB: {r.Tracks.Count(t => t.Accurate)} of {r.Tracks.Count(t => t.Checked)} tracks match",
+    };
+
+    internal static RipTrackOutcome Outcome(int number, string name, AccurateRipResult ar, bool arAsked, CtdbTrackResult ctdb)
+    {
+        var arText = !arAsked ? "AccurateRip: not asked"
+            : ar.Accurate ? $"AccurateRip ✓ {ar.Confidence}"
+            : ar.InDatabase ? $"AccurateRip ✗ 0/{ar.Total}"
+            : "AccurateRip: not in database";
+        var ctdbText = !ctdb.Checked ? "CTDB: not asked"
+            : ctdb.Accurate ? $"CTDB ✓ {ctdb.Confidence}/{ctdb.Total}"
+            : ctdb.InDatabase ? $"CTDB ✗ 0/{ctdb.Total}"
+            : "CTDB: not in database";
+        var state = ar.Accurate || ctdb.Accurate ? RipTrackState.Accurate
+            : (arAsked && ar.InDatabase) || ctdb.InDatabase ? RipTrackState.NotAccurate
+            : RipTrackState.Unknown;
+        return new RipTrackOutcome(number, name, arText, ctdbText, state);
+    }
+
+    /// <summary>Each track's result, after a CD rip or a check, in the rip window (until the next).</summary>
+    public System.Collections.ObjectModel.ObservableCollection<RipTrackOutcome> RipOutcomes { get; } = [];
+    [ObservableProperty] private string _ripOutcomesTitle = "";
+    public bool HasRipOutcomes => RipOutcomes.Count > 0;
+
+    internal void ShowRipOutcomes(IEnumerable<RipTrackOutcome> tracks, string title)
+    {
+        RipOutcomes.Clear();
+        foreach (var t in tracks) RipOutcomes.Add(t);
+        RipOutcomesTitle = title;
+        OnPropertyChanged(nameof(HasRipOutcomes));
+    }
+
+    /// <summary>What a rip (or a check) hands back: where it went, the line saying how it went, and each track's result.</summary>
+    internal sealed record RipDone(string Output, string Summary, IReadOnlyList<RipTrackOutcome>? Tracks = null, string? TracksTitle = null);
+
+    private async Task RunRipAsync(string what, Func<IProgress<RipProgress>, CancellationToken, Task<RipDone>> rip,
+        string? starting = null, string cancelled = "Rip cancelled: nothing was kept.")
     {
         if (IsRipping) return;
         StopDiscPlayback();
@@ -111,7 +187,8 @@ public sealed partial class MainViewModel
         RipFraction = 0;
         SetRipResult("");
         LastRipFolder = null;
-        RipStatus = $"Ripping the {what}…";
+        ShowRipOutcomes([], "");
+        RipStatus = starting ?? $"Ripping the {what}…";
         var eta = new RipEta(System.Diagnostics.Stopwatch.StartNew());
         var progress = new Reporter(p => _ui.Post(() =>
         {
@@ -123,14 +200,15 @@ public sealed partial class MainViewModel
         {
             var task = Task.Run(() => rip(progress, cts.Token));
             _ripTask = task;
-            var (output, summary) = await task;
-            LastRipFolder = output;
-            SetRipResult(summary);
-            ShowStatus(summary);
+            var done = await task;
+            LastRipFolder = done.Output;
+            if (done.Tracks is { } tracks) ShowRipOutcomes(tracks, done.TracksTitle ?? "");
+            SetRipResult(done.Summary);
+            ShowStatus(done.Summary);
         }
         catch (OperationCanceledException)
         {
-            SetRipResult("Rip cancelled: nothing was kept.");
+            SetRipResult(cancelled);
             ShowStatus(RipResult);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
@@ -216,4 +294,15 @@ public sealed partial class MainViewModel
     {
         public void Report(RipProgress value) => report(value);
     }
+}
+
+public enum RipTrackState { Accurate, NotAccurate, Unknown }
+
+/// <summary>A track's result in the rip window: AccurateRip's and the CUETools database's, and the verdict.</summary>
+public sealed record RipTrackOutcome(int Number, string Name, string AccurateRip, string Ctdb, RipTrackState State)
+{
+    public string Mark => State switch { RipTrackState.Accurate => "✓", RipTrackState.NotAccurate => "✗", _ => "?" };
+    public bool IsAccurate => State == RipTrackState.Accurate;
+    public bool IsNotAccurate => State == RipTrackState.NotAccurate;
+    public string NumberText => Number.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
 }

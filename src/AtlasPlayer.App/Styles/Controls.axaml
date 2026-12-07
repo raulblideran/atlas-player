@@ -569,4 +569,15 @@
   <Style Selector="Border.queue-row:pointerover Button.remove">
     <Setter Property="Opacity" Value="1" />
   </Style>
+
+  <!-- A CD rip's results (RipDialog): ✓ accurate, ✗ not, ? neither database knows the disc -->
+  <Style Selector="TextBlock.rip-mark">
+    <Setter Property="Foreground" Value="{DynamicResource ThemeTextMuted}" />
+  </Style>
+  <Style Selector="TextBlock.rip-mark.accurate">
+    <Setter Property="Foreground" Value="{DynamicResource ThemePositive}" />
+  </Style>
+  <Style Selector="TextBlock.rip-mark.inaccurate">
+    <Setter Property="Foreground" Value="{DynamicResource ThemeHighlight}" />
+  </Style>
 </Styles>

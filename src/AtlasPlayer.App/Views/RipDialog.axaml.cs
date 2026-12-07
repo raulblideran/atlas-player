@@ -31,6 +31,11 @@ public partial class RipDialog : Window
         if (await PickFolder("A DVD's VIDEO_TS folder (or the folder it's in)") is { } path) Vm?.UseDvdSource(path);
     }
 
+    private async void OnVerifyRip(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm && await PickFolder("A CD rip's folder (a file per track)") is { } path) vm.Main.Forget(vm.Main.VerifyRipAsync(path));
+    }
+
     private async void OnPickSaveFolder(object? sender, RoutedEventArgs e)
     {
         if (Vm is { } vm && await PickFolder(vm.IsCd ? "Save ripped CDs in" : vm.IsAudioOnly ? "Save the DVD's audio in" : "Save ripped DVDs in") is { } path)

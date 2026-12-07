@@ -907,6 +907,9 @@ public sealed partial class RipDialogViewModel : ObservableObject, IDisposable
                 : $"{disc.Drive.Name} isn't in AccurateRip's list, nor this disc: type the drive's offset if you know it";
             DiscNote = $"Audio CD: {disc.Toc.AudioTrackCount} tracks, {CdToc.Time(disc.Toc.AudioTracks.Sum(disc.Toc.Sectors))}"
                        + (disc.AccurateRip.Count > 0 ? $" · in AccurateRip ({disc.AccurateRip.Count} pressings)" : " · not in AccurateRip")
+                       + (disc.Ctdb is not { } ctdb ? ""
+                          : ctdb.Any(e => e.Toc == Ctdb.TocString(disc.Toc)) ? $" · in the CUETools database ({ctdb.Where(e => e.Toc == Ctdb.TocString(disc.Toc)).Sum(e => e.Confidence)} rips)"
+                          : " · not in the CUETools database")
                        + (disc.Releases.Any(r => r.ExactDisc) ? " · found on MusicBrainz"
                           : disc.Releases.Count > 0 ? " · MusicBrainz only knows similar discs: pick one if it's this one"
                           : disc.CdText is not null ? " · tags from its CD-Text" : " · not found on MusicBrainz: type the tags in");

@@ -162,6 +162,18 @@ public class UiScreenshots
                     Dispatcher.UIThread.RunJobs();
                     Save(cd, folder, $"{id}-rip-cd-{step + 1}-{cdVm.CurrentStep}");
                 }
+                // A rip checked: each track's result under it.
+                var ar = new Core.Ripping.Cd.AccurateRipResult(2, 12, 14, true);
+                r.Vm.ShowRipOutcomes(
+                [
+                    ViewModels.MainViewModel.Outcome(1, "01 - Jam", ar, true, new Core.Ripping.Cd.CtdbTrackResult(6683, 6712)),
+                    ViewModels.MainViewModel.Outcome(2, "02 - Why You Wanna Trip On Me", Core.Ripping.Cd.AccurateRipResult.NotInDatabase, true,
+                        new Core.Ripping.Cd.CtdbTrackResult(0, 6712)),
+                    ViewModels.MainViewModel.Outcome(3, "03 - In The Closet", Core.Ripping.Cd.AccurateRipResult.NotInDatabase, true,
+                        Core.Ripping.Cd.CtdbTrackResult.NotInDatabase),
+                ], "Rip checked: 1991 - Dangerous");
+                Dispatcher.UIThread.RunJobs();
+                Save(cd, folder, $"{id}-rip-cd-results");
                 cd.Close();
                 cdVm.Dispose();
             }

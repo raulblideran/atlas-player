@@ -14,11 +14,11 @@ namespace AtlasPlayer.Core.Ripping.Cd;
 public sealed class RipLog
 {
     public RipLog(CdDisc disc, AlbumTags tags, CdRipOptions options, IReadOnlyList<CdTrackResult> tracks, int offset,
-        OffsetSource source, IReadOnlyDictionary<int, int>? gaps, DateTime when)
+        OffsetSource source, IReadOnlyDictionary<int, int>? gaps, DateTime when, CtdbResult? ctdb = null)
     {
         Deductions = Deduct(disc, tracks, source, gaps);
         Score = Math.Max(0, 100 - Deductions.Sum(d => d.Points));
-        var body = Build(disc, tags, options, tracks, offset, source, gaps, when);
+        var body = Build(disc, tags, options, tracks, offset, source, gaps, when, ctdb);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
         Text = body + $"\r\n==== Log checksum (SHA-256) {hash} ====\r\n";
     }
@@ -43,7 +43,7 @@ public sealed class RipLog
     }
 
     private string Build(CdDisc disc, AlbumTags tags, CdRipOptions o, IReadOnlyList<CdTrackResult> tracks, int offset,
-        OffsetSource source, IReadOnlyDictionary<int, int>? gaps, DateTime when)
+        OffsetSource source, IReadOnlyDictionary<int, int>? gaps, DateTime when, CtdbResult? ctdb)
     {
         var inv = CultureInfo.InvariantCulture;
         var b = new StringBuilder();
@@ -119,6 +119,7 @@ public sealed class RipLog
             L(string.Create(inv, $"     Test CRC {t.Read.TestCrc:X8}"));
             L(string.Create(inv, $"     Copy CRC {t.Read.Copy.Crc32:X8}"));
             L($"     {AccurateRipLine(t)}");
+            if (t.Ctdb.Checked) L($"     CTDB: {CtdbLine(t.Ctdb)}");
             foreach (var position in t.Read.Suspicious) L($"     Suspicious position {PreGapTime(position)}");
             L(t.Read.Ok ? "     Copy OK" : t.Read.TestCrc != t.Read.Copy.Crc32 ? "     Copy finished (test and copy differ)" : "     Copy finished");
             L();
@@ -135,6 +136,20 @@ public sealed class RipLog
             : tracks.Any(t => t.AccurateRip.Accurate) ? $"{tracks.Count(t => t.AccurateRip.Accurate)} of {tracks.Count} tracks accurately ripped"
             : "No tracks could be verified as accurate");
         L();
+        if (ctdb is { Checked: true } c)
+        {
+            L("CUETools database (CTDB) summary");
+            L();
+            L($"     [CTDB TOCID: {Ctdb.TocString(disc.Toc)}] " + (c.Found ? "found" : "not present in the database"));
+            if (c.Found)
+            {
+                if (c.DiscConfidence > 0)
+                    L($"     The whole disc: accurately ripped (confidence {c.DiscConfidence}/{c.Total})"
+                      + (c.Offset is { } shift and not 0 ? string.Create(CultureInfo.InvariantCulture, $", another pressing ({shift:+0;-0} samples)") : ""));
+                foreach (var t in tracks) L($"Track {t.Tags.Number,2}  {CtdbLine(t.Ctdb)}");
+            }
+            L();
+        }
         L("End of status report");
         L();
         L($"Log score: {Score} % (Atlas Player's own check, with the deductions tracker log checkers make)");
@@ -142,6 +157,11 @@ public sealed class RipLog
         foreach (var (reason, points) in Deductions) L($"  -{points}: {reason}");
         return b.ToString();
     }
+
+    internal static string CtdbLine(CtdbTrackResult r) =>
+        !r.InDatabase ? "not present in database"
+        : r.Accurate ? $"Accurately ripped (confidence {r.Confidence}/{r.Total})"
+        : $"Cannot be verified as accurate (0/{r.Total}), no rip in the database matches";
 
     private static string AccurateRipLine(CdTrackResult t)
     {

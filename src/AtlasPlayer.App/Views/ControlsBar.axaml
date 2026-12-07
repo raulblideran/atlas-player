@@ -283,6 +283,8 @@
                         ToolTip.Tip="A DVD, Blu-ray or Audio CD, from a drive, a folder or a disc image" />
               <MenuItem Header="Rip Disc…" Command="{Binding OpenRipperCommand}"
                         ToolTip.Tip="Copy an Audio CD to FLAC or WAV, or a DVD to MKV or its VIDEO_TS folder" />
+              <MenuItem Header="Verify a CD rip…" Command="{Binding VerifyRipCommand}"
+                        ToolTip.Tip="Check a CD rip's files (any ripper's) against AccurateRip and the CUETools database" />
               <Separator />
               <MenuItem Header="Screenshots folder" Command="{Binding OpenScreenshotsFolderCommand}" />
             </MenuFlyout>
@@ -356,6 +358,8 @@
               <MenuItem Header="Rip disc…" Command="{Binding OpenRipperCommand}">
                 <MenuItem.Icon><PathIcon Data="{StaticResource IconRip}" /></MenuItem.Icon>
               </MenuItem>
+              <MenuItem Header="Verify a CD rip…" Command="{Binding VerifyRipCommand}"
+                        ToolTip.Tip="Check a CD rip's files (any ripper's) against AccurateRip and the CUETools database" />
               <MenuItem Header="Screenshots folder" Command="{Binding OpenScreenshotsFolderCommand}" />
             </MenuFlyout>
           </Button.Flyout>
