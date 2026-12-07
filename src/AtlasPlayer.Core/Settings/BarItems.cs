@@ -35,7 +35,7 @@ public static class BarItems
         new("badge-hdr"), new("badge-codec"), new("badge-resolution"), new("badge-decoder"), new("badge-audio"), new("badge-deinterlace"),
         new("stop"), new("prevfile"), new("prevchapter"), new("prevframe"), new(Play, Required: true),
         new("nextframe"), new("nextchapter"), new("nextfile"),
-        new("discmenu"), new("chaptermenu"), new("subtitles"), new("audio"), new("video"),
+        new("discmenu"), new("chaptermenu"), new("queue"), new("subtitles"), new("audio"), new("video"),
         new("screenshot"), new("download"), new("openlink"), new("open"),
         new(More, Required: true), new(Settings, Required: true), new("fullscreen"),
         new("elapsed"), new("remaining"), new("total"), new("clock"), new("title"),
@@ -53,7 +53,7 @@ public static class BarItems
         ["mute", "volume", "volumetext", Spacer,
          "badge-hdr", "badge-codec", "badge-resolution", "badge-decoder", "badge-audio", "badge-deinterlace"],
         ["stop", "prevfile", "prevchapter", "prevframe", Play, "nextframe", "nextchapter", "nextfile"],
-        ["discmenu", "chaptermenu", "subtitles", "audio", "video", "screenshot", "download", "openlink", "open",
+        ["discmenu", "chaptermenu", "queue", "subtitles", "audio", "video", "screenshot", "download", "openlink", "open",
          More, Settings, "fullscreen"]);
 
     /// <summary>What the Simple bar (the default) leaves to the More menu.</summary>
@@ -71,7 +71,15 @@ public static class BarItems
     public static readonly BarLayout Classic = new(
         [Play, "stop", Separator, "prevfile", "prevchapter", "nextchapter", "nextfile", Separator, "prevframe", "nextframe"],
         [],
-        ["subtitles", "audio", "video", Separator, More, Settings, "fullscreen", Separator, "mute", "volume"]);
+        ["queue", "subtitles", "audio", "video", Separator, More, Settings, "fullscreen", Separator, "mute", "volume"]);
+
+    /// <summary>The presets as they were before 2.0.0-beta.16 added the queue: a bar still one of them gets it.</summary>
+    public static readonly IReadOnlyList<(BarLayout Before, BarLayout Now)> BeforeQueue =
+    [
+        (Everything.Without(["queue"]), Everything),
+        (Simple.Without(["queue"]), Simple),
+        (Classic.Without(["queue"]), Classic),
+    ];
 
     /// <summary>The ids of 2.0.0's show-or-hide list (settings version 6 and before) as the pieces they are now.</summary>
     public static IEnumerable<string> Expand(string oldId) => oldId switch

@@ -56,6 +56,31 @@ public sealed class DialogService(Window owner, Func<MainViewModel> vm) : IDialo
         return files.FirstOrDefault()?.TryGetLocalPath();
     }
 
+    private static readonly FilePickerFileType Playlists = new("Playlists") { Patterns = ["*.m3u", "*.m3u8"] };
+
+    public async Task<string?> PickPlaylistFileAsync()
+    {
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Load a playlist",
+            AllowMultiple = false,
+            FileTypeFilter = [Playlists, FilePickerFileTypes.All],
+        });
+        return files.FirstOrDefault()?.TryGetLocalPath();
+    }
+
+    public async Task<string?> PickPlaylistSaveAsync(string suggestedName)
+    {
+        var file = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save the queue",
+            SuggestedFileName = suggestedName,
+            DefaultExtension = "m3u",
+            FileTypeChoices = [Playlists],
+        });
+        return file?.TryGetLocalPath();
+    }
+
     public async Task<string?> AskLinkAsync()
     {
         var clip = await ReadClipboardTextAsync();

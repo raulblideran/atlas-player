@@ -114,6 +114,7 @@ public partial class SettingsWindow : Window
         PlayerAction.PasteAndPlay => "Play the link or file on the clipboard",
         PlayerAction.Stop => "Stop",
         PlayerAction.CopyDiagnostics => "Copy diagnostics",
+        PlayerAction.ToggleQueue => "Show or hide the queue",
         _ => Humanize(action),
     };
 

@@ -42,6 +42,19 @@ public static class OverlayPlacement
     public static PixelPoint ToastAt(PixelRect area, double topBarHeight, double scale) =>
         new(area.X + (int)Math.Round(ToastMargin * scale), area.Y + (int)Math.Round((topBarHeight + ToastMargin) * scale));
 
+    /// <summary>
+    /// The queue panel's place: the player's right edge, between where the top and bottom bars
+    /// go (so it doesn't move as they come and go); null when the player is too small for it.
+    /// </summary>
+    public static PixelRect? QueueRect(PixelRect area, double width, double topBarHeight, double bottomBarHeight, double scale)
+    {
+        var w = (int)Math.Round(width * scale);
+        var top = area.Y + (int)Math.Round(topBarHeight * scale);
+        var bottom = area.Bottom - (int)Math.Round(bottomBarHeight * scale);
+        if (area.Width < w * 3 / 2 || bottom - top < 160 * scale) return null;
+        return new PixelRect(area.Right - w, top, w, bottom - top);
+    }
+
     public static PixelRect WindowRect(PixelPoint position, Size clientSize, double scale) =>
         new(position, PixelSize.FromSize(clientSize, scale));
 

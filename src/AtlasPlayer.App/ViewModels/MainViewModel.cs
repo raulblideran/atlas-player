@@ -349,7 +349,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(HardwareDecoding));
                 break;
             case "chapter": MarkCurrentChapter(); break;
-            case "playlist-count" or "playlist-pos": OnPropertyChanged(nameof(HasPlaylist)); break;
+            case "playlist-count" or "playlist-pos":
+                OnPropertyChanged(nameof(HasPlaylist));
+                if (IsQueueOpen) RefreshQueue();
+                break;
             case "video-params/h" or "video-params/w": UpdateVideoBadges(); break;
             case "audio-params/channel-count" or "audio-out-params/channel-count" or "audio-params/samplerate"
                 or "audio-out-params/samplerate":
@@ -1536,6 +1539,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             case PlayerAction.PasteAndPlay: _ = PasteAndPlay(); break;
             case PlayerAction.Stop: CloseTorrent(); p?.Stop(); break;
             case PlayerAction.CopyDiagnostics: _ = CopyDiagnostics(); break;
+            case PlayerAction.ToggleQueue: ToggleQueue(); break;
         }
     }
 

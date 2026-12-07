@@ -47,6 +47,7 @@ public static class ShortcutMap
         ["Ctrl+v"] = PlayerAction.PasteAndPlay,
         ["Ctrl+s"] = PlayerAction.Stop,
         ["Ctrl+i"] = PlayerAction.CopyDiagnostics,
+        ["q"] = PlayerAction.ToggleQueue,
     });
 
     /// <summary>

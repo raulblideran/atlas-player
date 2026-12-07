@@ -37,6 +37,7 @@ public sealed partial class MainViewModel
         ["nextfile"] = "Next file",
         ["discmenu"] = "Disc menu",
         ["chaptermenu"] = "Titles & chapters",
+        ["queue"] = "Queue",
         ["subtitles"] = "Subtitles",
         ["audio"] = "Audio",
         ["video"] = "Video",
@@ -62,7 +63,7 @@ public sealed partial class MainViewModel
         ["mute"] = "IconVolume", ["stop"] = "IconStop",
         ["prevfile"] = "IconPlaylistPrev", ["prevchapter"] = "IconChapterPrev", ["prevframe"] = "IconFramePrev",
         ["play"] = "IconPlay", ["nextframe"] = "IconFrameNext", ["nextchapter"] = "IconChapterNext", ["nextfile"] = "IconPlaylistNext",
-        ["discmenu"] = "IconHome", ["chaptermenu"] = "IconChapters", ["subtitles"] = "IconSubtitles", ["audio"] = "IconAudio",
+        ["discmenu"] = "IconHome", ["chaptermenu"] = "IconChapters", ["queue"] = "IconQueue", ["subtitles"] = "IconSubtitles", ["audio"] = "IconAudio",
         ["video"] = "IconVideo", ["screenshot"] = "IconCamera", ["download"] = "IconDownload", ["openlink"] = "IconLink",
         ["open"] = "IconFolder", ["more"] = "IconMore", ["settings"] = "IconSettings", ["fullscreen"] = "IconFullscreen",
     };
@@ -317,7 +318,7 @@ public sealed partial class MainViewModel
         nameof(StopInMore), nameof(PrevFrameInMore), nameof(NextFrameInMore), nameof(PrevChapterInMore), nameof(NextChapterInMore),
         nameof(ScreenshotInMore), nameof(PrevFileInMore), nameof(NextFileInMore), nameof(MuteInMore), nameof(DiscMenuInMore),
         nameof(FullscreenInMore), nameof(HasPlaybackInMore), nameof(BarLayoutIndex), nameof(BarLayoutText), nameof(ShowsClock),
-        nameof(DownloadInMore),
+        nameof(DownloadInMore), nameof(QueueInMore),
     ];
 
     // ---- Each piece shows where it applies (wherever it is on the bar) --------------------------
@@ -397,7 +398,7 @@ public sealed partial class MainViewModel
         [nameof(IsIdle)] = [nameof(HasPlaylist)],
         [nameof(IsDiscMode)] = [nameof(HasPlaylist), nameof(EngineHasMpvFeatures), nameof(DiscLimitTip), nameof(FrameBackTip), nameof(SubtitleSizeTip)],
         [nameof(SubtitleSizeText)] = [nameof(SubtitleSizeTip)],
-        [nameof(IsTorrent)] = [nameof(PreviousFileTip), nameof(NextFileTip)],
+        [nameof(IsTorrent)] = [nameof(PreviousFileTip), nameof(NextFileTip), nameof(CanEditQueue)],
         [nameof(HasPlaylist)] = [nameof(ShowFileButtons), nameof(PrevFileInMore), nameof(NextFileInMore), nameof(HasPlaybackInMore)],
         [nameof(IsAudioOnly)] = [nameof(ShowFrameButtons), nameof(ShowVideoButton), nameof(PrevFrameInMore), nameof(NextFrameInMore),
             nameof(ScreenshotInMore), nameof(HasPlaybackInMore)],
@@ -412,6 +413,9 @@ public sealed partial class MainViewModel
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
+        // The queue panel follows what plays: a torrent's files, the file switched to, a disc.
+        if (IsQueueOpen && e.PropertyName is nameof(IsTorrent) or nameof(SelectedTorrentFile) or nameof(HasTorrentFiles) or nameof(IsIdle) or nameof(IsDiscMode))
+            RefreshQueue();
         if (e.PropertyName is { } name && Dependents.TryGetValue(name, out var more))
             foreach (var m in more) OnPropertyChanged(m);
     }

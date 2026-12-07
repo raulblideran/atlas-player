@@ -50,9 +50,56 @@ public sealed class FakePlayer(PlayerSettings settings) : IPlayer
 
     private void Log(string call) => Calls.Add(call);
 
-    public void Open(string pathOrUrl, string? displayTitle = null, bool streaming = false, string? coverArt = null) =>
+    public void Open(string pathOrUrl, string? displayTitle = null, bool streaming = false, string? coverArt = null)
+    {
         Log($"Open {pathOrUrl} {displayTitle}".TrimEnd() + (streaming ? " [stream]" : "") + (coverArt is null ? "" : $" [cover {coverArt}]"));
-    public void Append(string path, string? coverArt = null) => Log($"Append {path}" + (coverArt is null ? "" : $" [cover {coverArt}]"));
+        Queue.Clear();
+        Queue.Add(pathOrUrl);
+        Playing = 0;
+    }
+
+    public void Append(string path, string? coverArt = null)
+    {
+        Log($"Append {path}" + (coverArt is null ? "" : $" [cover {coverArt}]"));
+        Queue.Add(path);
+    }
+
+    /// <summary>mpv's playlist, as the fake keeps it: what was opened and appended, and which one plays.</summary>
+    public List<string> Queue { get; } = [];
+    public int Playing { get; set; } = -1;
+    public IReadOnlyList<PlaylistEntry> Playlist() => Queue.Select((p, i) => new PlaylistEntry(p, null, i == Playing)).ToList();
+
+    public void PlayIndex(int index)
+    {
+        Log($"PlayIndex {index}");
+        Playing = index;
+    }
+
+    public void RemoveAt(int index)
+    {
+        Log($"RemoveAt {index}");
+        Queue.RemoveAt(index);
+        if (index < Playing) Playing--;
+    }
+
+    public void Move(int from, int to)
+    {
+        Log($"Move {from} {to}");
+        var item = Queue[from];
+        var current = Playing >= 0 ? Queue[Playing] : null;
+        Queue.RemoveAt(from);
+        Queue.Insert(to, item);
+        Playing = current is null ? -1 : Queue.IndexOf(current);
+    }
+
+    public void ClearQueue()
+    {
+        Log("ClearQueue");
+        var current = Playing >= 0 ? Queue[Playing] : null;
+        Queue.Clear();
+        if (current is not null) Queue.Add(current);
+        Playing = current is null ? -1 : 0;
+    }
     public void OpenDisc(string root, bool bluray) => Log($"OpenDisc {(bluray ? "bd" : "dvd")} {root}");
     public void OpenAudioCd(string device) => Log($"OpenAudioCd {device}");
     public void OpenSacd(string image) => Log($"OpenSacd {image}");
@@ -247,6 +294,11 @@ public sealed class FakeDialogs : IDialogService
     public string? NextFolder { get; set; }
     public Task<string?> PickFolderAsync() => Task.FromResult(NextFolder);
     public Task<string?> PickSubtitleFileAsync() => Task.FromResult(NextSubtitle);
+    public string? NextPlaylist { get; set; }
+    public string? NextPlaylistSave { get; set; }
+    public List<string> PlaylistSaveSuggested { get; } = [];
+    public Task<string?> PickPlaylistFileAsync() => Task.FromResult(NextPlaylist);
+    public Task<string?> PickPlaylistSaveAsync(string suggestedName) { PlaylistSaveSuggested.Add(suggestedName); return Task.FromResult(NextPlaylistSave); }
     public Task<string?> AskLinkAsync() => Task.FromResult(NextLink);
     public List<string?> DownloaderOpenedWith { get; } = [];
     public Task ShowDownloaderAsync(string? url) { DownloaderOpenedWith.Add(url); return Task.CompletedTask; }

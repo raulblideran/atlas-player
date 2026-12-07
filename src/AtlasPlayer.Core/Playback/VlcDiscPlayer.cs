@@ -532,6 +532,12 @@ public sealed partial class VlcDiscPlayer : IPlayer
 
     /// <summary>A disc has no playlist of files: its titles and chapters have their own buttons.</summary>
     public void PlaylistStep(int delta) { }
+    // A disc has no queue: its titles and chapters are its own.
+    public IReadOnlyList<PlaylistEntry> Playlist() => [];
+    public void PlayIndex(int index) { }
+    public void RemoveAt(int index) { }
+    public void Move(int from, int to) { }
+    public void ClearQueue() { }
 
     /// <summary>Next (+1) or previous (-1) chapter, or CD track; a few seconds into a track, back goes to its start.</summary>
     public void StepChapter(int delta)

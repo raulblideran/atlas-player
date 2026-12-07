@@ -85,7 +85,7 @@ public class ResumePositionsTests
         System.IO.File.WriteAllText(path, """{ "settingsVersion": 7, "resumePlayback": false }""");
         var moved = new SettingsStore(path).Load();
         Assert.True(moved.ResumePlayback);
-        Assert.Equal(8, moved.SettingsVersion);
+        Assert.Equal(PlayerSettings.CurrentVersion, moved.SettingsVersion);
         // Switched off since: it stays off.
         System.IO.File.WriteAllText(path, """{ "settingsVersion": 8, "resumePlayback": false }""");
         Assert.False(new SettingsStore(path).Load().ResumePlayback);

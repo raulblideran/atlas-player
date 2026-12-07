@@ -1037,6 +1037,32 @@ public sealed class PlayerService : IPlayer
     /// <summary>The previous or next file of the playlist (a folder's); nothing past either end.</summary>
     public void PlaylistStep(int delta) => _mpv.TryCommand(delta < 0 ? "playlist-prev" : "playlist-next");
 
+    public IReadOnlyList<PlaylistEntry> Playlist()
+    {
+        var count = (int)(_mpv.GetLong("playlist-count") ?? 0);
+        var list = new List<PlaylistEntry>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var p = $"playlist/{i}/";
+            if (_mpv.GetString(p + "filename") is not { } file) continue;
+            list.Add(new PlaylistEntry(file, _mpv.GetString(p + "title"), _mpv.GetFlag(p + "current") ?? false));
+        }
+        return list;
+    }
+
+    private static string Index(int i) => i.ToString(CultureInfo.InvariantCulture);
+    public void PlayIndex(int index) => _mpv.TryCommand("playlist-play-index", Index(index));
+    public void RemoveAt(int index) => _mpv.TryCommand("playlist-remove", Index(index));
+
+    /// <summary>mpv's playlist-move puts the entry before the one at its second index: one past the end moves it last.</summary>
+    public void Move(int from, int to)
+    {
+        if (from == to) return;
+        _mpv.TryCommand("playlist-move", Index(from), Index(to > from ? to + 1 : to));
+    }
+
+    public void ClearQueue() => _mpv.TryCommand("playlist-clear");
+
     public void StepChapter(int delta) => _mpv.TryCommand("add", "chapter", delta.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>Plays another title of the disc (an mpv edition), or another area of an SACD.</summary>

@@ -89,7 +89,7 @@ public class KeyboardTests
     public void Unknown_keys_are_not_handled()
     {
         using var r = new Rig();
-        Assert.False(r.Vm.HandleKey("q"));
+        Assert.False(r.Vm.HandleKey("y"));
         Assert.Empty(r.Player.Calls);
     }
 

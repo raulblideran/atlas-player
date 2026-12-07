@@ -57,7 +57,7 @@ public class RedesignCoreTests
         var s = Load("""{"settingsVersion": 6, "hiddenControls": ["stop", "badges", "files", "volume", "fullscreen"]}""");
         Assert.Empty(s.BarLeft); // the gap between the volume and the badges went with them
         Assert.Equal(["prevchapter", "prevframe", "play", "nextframe", "nextchapter"], s.BarCentre);
-        Assert.Equal(["discmenu", "chaptermenu", "subtitles", "audio", "video", "screenshot", "download", "openlink", "open", "more", "settings"], s.BarRight);
+        Assert.Equal(["discmenu", "chaptermenu", "queue", "subtitles", "audio", "video", "screenshot", "download", "openlink", "open", "more", "settings"], s.BarRight);
         // Written again, the old list is gone.
         var json = JsonSerializer.Serialize(s, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         Assert.DoesNotContain("hiddenControls", json);

@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private ControlsBar? _bottom;
     private TopBar? _top;
     private ToastWindow? _toast;
+    private QueuePanel? _queue;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(250) };
     /// <summary>While the pointer is hidden its position is polled more often, so it's back as soon as it moves.</summary>
     private readonly DispatcherTimer _hiddenTick = new() { Interval = TimeSpan.FromMilliseconds(50) };
@@ -85,11 +86,16 @@ public partial class MainWindow : Window
         _bottom = new ControlsBar { DataContext = DataContext };
         _top = new TopBar { DataContext = DataContext };
         _toast = new ToastWindow { DataContext = DataContext };
+        _queue = new QueuePanel { DataContext = DataContext };
         if (OverlayPlacement.ParkInsteadOfHiding)
         {
             _toast.Position = OverlayPlacement.Parked;
             _toast.Show(this);
+            _queue.Position = OverlayPlacement.Parked;
+            _queue.Show(this);
         }
+        _queue.Activated += (_, _) => Dispatcher.UIThread.Post(UpdateOverlays);
+        _queue.Deactivated += (_, _) => Dispatcher.UIThread.Post(UpdateOverlays);
         // On Windows the bars are shown once and parked off-screen while hidden; see
         // OverlayPlacement.Parked.
         foreach (var bar in new Window[] { _top, _bottom })
@@ -158,9 +164,11 @@ public partial class MainWindow : Window
         if (OperatingSystem.IsWindows()) Win32OnThread.Unhook();
         _bottom?.Close();
         _top?.Close();
+        _queue?.Close();
         // A resize or move already queued would otherwise try to show the closed bars again.
         _bottom = null;
         _top = null;
+        _queue = null;
         base.OnClosing(e);
     }
 
@@ -184,6 +192,10 @@ public partial class MainWindow : Window
                 break;
             case nameof(MainViewModel.ControlsVisible) or nameof(MainViewModel.ToastVisible):
                 UpdateOverlays();
+                break;
+            case nameof(MainViewModel.IsQueueOpen):
+                UpdateOverlays();
+                if (Vm.IsQueueOpen) _queue?.SlideIn();
                 break;
             case nameof(MainViewModel.IsCursorHidden):
                 var hidden = Vm.IsCursorHidden;
@@ -231,7 +243,7 @@ public partial class MainWindow : Window
         if (_bottom is null || _top is null || DataContext is not MainViewModel vm) return;
         var fullscreen = WindowState == WindowState.FullScreen;
         // The toast too: pressing its button activates it, and it mustn't hide mid-click.
-        var appActive = IsActive || _top.IsActive || _bottom.IsActive || _toast?.IsActive == true;
+        var appActive = IsActive || _top.IsActive || _bottom.IsActive || _toast?.IsActive == true || _queue?.IsActive == true;
         var visible = vm.ControlsVisible && !vm.IsIdle && WindowState != WindowState.Minimized && IsVisible
                       && ActiveVideo.Bounds.Width > 100
                       && (!OverlayPlacement.HideWhileInactive || appActive || vm.IsPointerOverControls || vm.IsMenuOpen);
@@ -248,6 +260,7 @@ public partial class MainWindow : Window
         if (area.Height > 0) vm.SetOsdInset(OverlayPlacement.OsdInset(TopBar.BarHeight, RenderScaling, area.Height));
         vm.BarsShown = visible;
         PlaceToast(vm, area, visible, topmost, appActive);
+        PlaceQueue(vm, area, topmost, appActive);
         if (visible)
         {
             _top.Width = _bottom.Width = area.Width / RenderScaling;
@@ -332,6 +345,27 @@ public partial class MainWindow : Window
         var at = OverlayPlacement.ToastAt(area, barsShown || vm.ToastHasAction ? TopBar.BarHeight : 0, RenderScaling);
         if (_toast.Position != at) _toast.Position = at;
         if (!_toast.IsVisible) _toast.Show(this);
+    }
+
+    /// <summary>The queue (QueuePanel): at the video's right edge, between the bars, while it's open.</summary>
+    private void PlaceQueue(MainViewModel vm, PixelRect area, bool topmost, bool appActive)
+    {
+        if (_queue is null) return;
+        var spot = OverlayPlacement.QueueRect(area, QueuePanel.PanelWidth, TopBar.BarHeight, ControlsBar.BarHeight, RenderScaling);
+        var show = vm.IsQueueOpen && !vm.IsIdle && spot is not null && WindowState != WindowState.Minimized && IsVisible
+                   && (!OverlayPlacement.HideWhileInactive || appActive);
+        if (_queue.Topmost != topmost) _queue.Topmost = topmost;
+        if (!show)
+        {
+            if (OverlayPlacement.ParkInsteadOfHiding) { if (_queue.Position != OverlayPlacement.Parked) _queue.Position = OverlayPlacement.Parked; }
+            else if (_queue.IsVisible) _queue.Hide();
+            return;
+        }
+        var rect = spot!.Value;
+        var height = rect.Height / RenderScaling;
+        if (Math.Abs(_queue.Height - height) > 0.5) _queue.Height = height;
+        if (_queue.Position != rect.Position) _queue.Position = rect.Position;
+        if (!_queue.IsVisible) _queue.Show(this);
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)

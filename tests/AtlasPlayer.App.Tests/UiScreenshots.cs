@@ -81,6 +81,21 @@ public class UiScreenshots
                 r.Vm.BarLayoutIndex = 0;
                 bar.Close();
 
+                // The queue: a concert's songs, the second one playing.
+                foreach (var song in new[] { "01 Jam.mkv", "02 Wanna Be Startin' Somethin'.mkv", "03 Human Nature.mkv", "04 Smooth Criminal.mkv" })
+                    r.Player.Append(Path.Combine(r.Root, "Bucharest 1992", song));
+                r.Player.Playing = 1;
+                r.Vm.ToggleQueueCommand.Execute(null);
+                var queue = new QueuePanel { DataContext = r.Vm, Height = 520, Background = backdrop };
+                queue.Show();
+                queue.SlideIn();
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                System.Threading.Thread.Sleep(300);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Save(queue, folder, $"{id}-queue");
+                queue.Close();
+                r.Vm.CloseQueueCommand.Execute(null);
+
                 var top = new TopBar { DataContext = r.Vm, Width = 1280, Background = backdrop };
                 top.Show();
                 Save(top, folder, $"{id}-topbar");

@@ -15,6 +15,10 @@ public interface IDialogService
     Task<string?> PickMediaFileAsync();
     Task<string?> PickFolderAsync();
     Task<string?> PickSubtitleFileAsync();
+    /// <summary>An .m3u playlist to open.</summary>
+    Task<string?> PickPlaylistFileAsync();
+    /// <summary>Where to save the queue as an .m3u (<paramref name="suggestedName"/> to begin with).</summary>
+    Task<string?> PickPlaylistSaveAsync(string suggestedName);
     Task<string?> AskLinkAsync();
     /// <summary>The downloader window; <paramref name="url"/> prefills it (else the clipboard, if it holds a link).</summary>
     Task ShowDownloaderAsync(string? url);

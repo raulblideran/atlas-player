@@ -49,7 +49,7 @@ public enum RenderQuality
 public sealed class PlayerSettings
 {
     /// <summary>Bumped when a default changes for existing users too (see <see cref="Normalize"/>).</summary>
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
 
     /// <summary>The settings.json format; 0 for files written before versioning.</summary>
     public int SettingsVersion { get; set; }
@@ -291,6 +291,10 @@ public sealed class PlayerSettings
         if (SettingsVersion < 7 && HiddenControls is { } hidden) MigrateHiddenControls(hidden);
         // 2.0.0-beta.14: resume works now; it was an unused switch, off, until then.
         if (SettingsVersion < 8) ResumePlayback = true;
+        // 2.0.0-beta.16 added the queue's button: a bar that is still one of the presets gets it where the preset has it.
+        if (SettingsVersion < 9 && BarLeft is not null && BarCentre is not null && BarRight is not null
+            && BarItems.BeforeQueue.FirstOrDefault(p => p.Before.SameAs(BarLeft, BarCentre, BarRight)) is { Now: { } now })
+            (BarLeft, BarCentre, BarRight) = ([.. now.Left], [.. now.Centre], [.. now.Right]);
         HiddenControls = null;
         SettingsVersion = CurrentVersion;
         if (!ToneMappingCurves.Contains(ToneMapping)) ToneMapping = "mobius";

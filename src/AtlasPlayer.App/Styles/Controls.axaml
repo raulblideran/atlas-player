@@ -471,4 +471,102 @@
     <Setter Property="Foreground" Value="{DynamicResource ThemeHighlight}" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
+
+  <!-- The bar's Queue button while the queue shows -->
+  <Style Selector="Button.icon.on PathIcon">
+    <Setter Property="Foreground" Value="{DynamicResource ThemeAccent}" />
+  </Style>
+
+  <!-- The queue panel (Views/QueuePanel): the theme's menu colours, sliding in from the right -->
+  <Style Selector="Border.queue-panel">
+    <Setter Property="Background" Value="{DynamicResource ThemeFlyout}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ThemeStroke}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ThemeRadiusLarge}" />
+    <Setter Property="Margin" Value="0,8,12,8" />
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="RenderTransform" Value="translateX(0px)" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" Easing="CubicEaseOut" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <!-- Where it slides in from: set as it shows, taken off a moment later (QueuePanel.SlideIn) -->
+  <Style Selector="Border.queue-panel.entering">
+    <Setter Property="Opacity" Value="0.4" />
+    <Setter Property="RenderTransform" Value="translateX(40px)" />
+  </Style>
+  <Style Selector="Window.queue TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource ThemeText}" />
+  </Style>
+  <Style Selector="Window.queue TextBlock.muted, Window.queue TextBlock.queue-detail, Window.queue TextBlock.queue-number">
+    <Setter Property="Foreground" Value="{DynamicResource ThemeTextMuted}" />
+  </Style>
+  <Style Selector="Border.queue-row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ThemeRadiusControl}" />
+    <Setter Property="Padding" Value="10,7,4,7" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="BorderThickness" Value="0,2,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Border.queue-row:pointerover">
+    <Setter Property="Background" Value="{DynamicResource ThemeHover}" />
+  </Style>
+  <Style Selector="Border.queue-row.current">
+    <Setter Property="Background" Value="{DynamicResource ThemeNavSelected}" />
+  </Style>
+  <Style Selector="Border.queue-row.current TextBlock.queue-name">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.queue-row.dragged">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+  <Style Selector="Border.queue-row.drop-target">
+    <Setter Property="BorderBrush" Value="{DynamicResource ThemeAccent}" />
+  </Style>
+  <Style Selector="TextBlock.queue-name">
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="TextBlock.queue-detail">
+    <Setter Property="FontSize" Value="11" />
+  </Style>
+  <Style Selector="TextBlock.queue-number">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="PathIcon.queue-playing">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource ThemeAccent}" />
+  </Style>
+  <Style Selector="Button.queue-tool">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ThemeRadiusIconButton}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.queue-tool PathIcon">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource ThemeTextMuted}" />
+  </Style>
+  <Style Selector="Button.queue-tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ThemeHover}" />
+  </Style>
+  <Style Selector="Button.queue-tool:pointerover PathIcon">
+    <Setter Property="Foreground" Value="{DynamicResource ThemeText}" />
+  </Style>
+  <!-- ✕ shows on the row the pointer is on -->
+  <Style Selector="Border.queue-row Button.remove">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+  <Style Selector="Border.queue-row:pointerover Button.remove">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
 </Styles>

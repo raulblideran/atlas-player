@@ -150,6 +150,7 @@ public sealed partial class MainViewModel
     public bool MuteInMore => !OnBar("mute");
     public bool DiscMenuInMore => !OnBar("discmenu") && CanShowDiscMenu;
     public bool FullscreenInMore => !OnBar("fullscreen");
+    public bool QueueInMore => !OnBar("queue");
     /// <summary>Not for audio alone: there is no picture to save.</summary>
     public bool ScreenshotInMore => !OnBar("screenshot") && !IsAudioOnly;
     /// <summary>
@@ -159,5 +160,5 @@ public sealed partial class MainViewModel
     public bool DownloadInMore => !OnBar("download") && !CanDownload;
     /// <summary>The playback part of More has anything in it (its separator shows with it).</summary>
     public bool HasPlaybackInMore => StopInMore || PrevFrameInMore || NextFrameInMore || PrevChapterInMore || NextChapterInMore
-        || PrevFileInMore || NextFileInMore || MuteInMore || DiscMenuInMore || FullscreenInMore || ScreenshotInMore;
+        || PrevFileInMore || NextFileInMore || MuteInMore || DiscMenuInMore || FullscreenInMore || ScreenshotInMore || QueueInMore;
 }

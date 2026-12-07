@@ -3,6 +3,15 @@ using AtlasPlayer.Core.Settings;
 
 namespace AtlasPlayer.Core.Playback;
 
+/// <summary>One entry of the playlist: its file (or link), a title if it has one, and whether it's the one playing.</summary>
+public sealed record PlaylistEntry(string Path, string? Title, bool Current)
+{
+    /// <summary>What the queue shows: the title, else the file's name ("Track 01.flac"), else the link.</summary>
+    public string Name => Title is { Length: > 0 } t ? t
+        : Path.Contains("://", StringComparison.Ordinal) ? Path
+        : System.IO.Path.GetFileName(Path.TrimEnd('/', '\\')) is { Length: > 0 } n ? n : Path;
+}
+
 /// <summary>Moves around a DVD or Blu-ray menu.</summary>
 public enum MenuNavigation { Up, Down, Left, Right, Activate }
 
@@ -26,6 +35,16 @@ public interface IPlayer : IDisposable
     void SelectTitle(int id);
     /// <summary>The playlist's previous (-1) or next (+1) file: a folder's, or several dropped. Discs have none.</summary>
     void PlaylistStep(int delta);
+    /// <summary>The playlist (the queue), in order, the one playing marked. Discs have none.</summary>
+    IReadOnlyList<PlaylistEntry> Playlist();
+    /// <summary>Plays the playlist's entry at <paramref name="index"/>.</summary>
+    void PlayIndex(int index);
+    /// <summary>Takes the entry at <paramref name="index"/> off the playlist (the one playing too: the next plays).</summary>
+    void RemoveAt(int index);
+    /// <summary>Moves the entry at <paramref name="from"/> so it ends up at <paramref name="to"/>.</summary>
+    void Move(int from, int to);
+    /// <summary>Takes every entry but the one playing off the playlist.</summary>
+    void ClearQueue();
 
     /// <summary>The disc has menus (DVD, or a Blu-ray with HDMV menus).</summary>
     bool HasDiscMenu { get; }
